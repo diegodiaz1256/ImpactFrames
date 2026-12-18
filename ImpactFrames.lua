@@ -60,36 +60,43 @@ local function SetLineColor(c)
     for _, t in ipairs(lines) do t:SetVertexColor(c, c, c, 1) end
 end
 
--- screen position (UIParent space) of the mob that got hit
-local ox, oy = 0, 0
+-- Nameplates are measure-restricted (GetCenter errors), but they can still be
+-- anchored to. Lines hang off this invisible frame, which follows the plate.
+local originFrame = CreateFrame("Frame", nil, frame)
+originFrame:SetSize(1, 1)
+originFrame:SetPoint("CENTER", UIParent, "CENTER")
+
 local function ResolveOrigin(guid)
-    local W, H = UIParent:GetSize()
+    local H = UIParent:GetHeight()
     local plate
     if C_NamePlate and C_NamePlate.GetNamePlates then
-        if guid then
-            for _, p in ipairs(C_NamePlate.GetNamePlates()) do
-                local u = p.namePlateUnitToken or (p.UnitFrame and p.UnitFrame.unit)
-                if u and UnitGUID(u) == guid then plate = p; break end
+        pcall(function()
+            if guid then
+                for _, p in ipairs(C_NamePlate.GetNamePlates()) do
+                    local u = p.unitToken or p.namePlateUnitToken or (p.UnitFrame and p.UnitFrame.unit)
+                    if u and UnitGUID(u) == guid then plate = p; break end
+                end
             end
-        elseif UnitExists("target") then
-            plate = C_NamePlate.GetNamePlateForUnit("target")
-        end
+            if not plate and UnitExists("target") then
+                plate = C_NamePlate.GetNamePlateForUnit("target")
+            end
+        end)
     end
-    local x, y = plate and plate:GetCenter()
-    if x then
-        local s = plate:GetEffectiveScale() / UIParent:GetEffectiveScale()
-        ox, oy = x * s, y * s - H * 0.06 -- plate floats above the head
-        dbg("origin nameplate", math.floor(ox), math.floor(oy))
+    originFrame:ClearAllPoints()
+    -- plate floats above the head, so drop the origin down onto the body
+    local ok = plate and pcall(originFrame.SetPoint, originFrame, "CENTER", plate, "CENTER", 0, -H * 0.06)
+    if ok then
+        dbg("origin nameplate", plate:GetName())
     else
-        ox, oy = W / 2, H / 2
+        originFrame:ClearAllPoints()
+        originFrame:SetPoint("CENTER", UIParent, "CENTER")
         dbg("origin screen center (no nameplate; enable enemy nameplates with V)")
     end
 end
 
 local function LayoutLines()
     local W, H = UIParent:GetSize()
-    local reach = math.max(math.sqrt(ox ^ 2 + oy ^ 2), math.sqrt((W - ox) ^ 2 + oy ^ 2),
-        math.sqrt(ox ^ 2 + (H - oy) ^ 2), math.sqrt((W - ox) ^ 2 + (H - oy) ^ 2)) * 1.05
+    local reach = math.sqrt(W * W + H * H) -- origin can be anywhere on screen
     for i = 1, LINES do
         local inner = H * 0.07 * (0.6 + math.random() * 0.9)
         geo[i] = {
@@ -108,7 +115,7 @@ local function PlaceLines(zoom)
             local mid = (g.inner + g.length / 2) * zoom
             t:ClearAllPoints()
             t:SetSize(g.length * zoom, g.thick)
-            t:SetPoint("CENTER", UIParent, "BOTTOMLEFT", ox + math.cos(g.angle) * mid, oy + math.sin(g.angle) * mid)
+            t:SetPoint("CENTER", originFrame, "CENTER", math.cos(g.angle) * mid, math.sin(g.angle) * mid)
             t:SetRotation(g.angle)
         end
     end
@@ -182,37 +189,43 @@ end
 
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("ADDON_LOADED")
-ev:SetScript("OnEvent", function(self, event, name)
+local lastKill = 0
+ev:SetScript("OnEvent", function(self, event, unit, action, flag)
     if event == "ADDON_LOADED" then
-        if name ~= ADDON then return end
+        if unit ~= ADDON then return end
         ImpactFramesDB = ImpactFramesDB or {}
         for k, v in pairs(defaults) do
             if ImpactFramesDB[k] == nil then ImpactFramesDB[k] = v end
         end
         if ImpactFramesDB.mode == "invert" then ImpactFramesDB.mode = "tunnel" end
         self:UnregisterEvent("ADDON_LOADED")
-        self:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+        -- The combat log is forbidden to addons on this client, so watch the
+        -- target's UNIT_COMBAT instead (crit flag) and check for death after.
+        local ok, err = pcall(self.RegisterUnitEvent, self, "UNIT_COMBAT", "target")
+        print("|cffff4040ImpactFrames|r UNIT_COMBAT " .. (ok and "registered" or ("FAILED: " .. tostring(err))))
         return
     end
 
-    local info = { CombatLogGetCurrentEventInfo() }
-    local sub, src, dest = info[2], info[4], info[8]
-    if src ~= UnitGUID("player") then return end
+    -- event == "UNIT_COMBAT": unit, action, flag, amount, school
     local db = ImpactFramesDB
+    local okc, crit = pcall(function() return action == "WOUND" and flag == "CRITICAL" end)
+    dbg("UNIT_COMBAT", pcall(tostring, action) and tostring(action), pcall(tostring, flag) and tostring(flag))
+    if not db.enabled then return end
 
-    if sub == "PARTY_KILL" then
-        if db.kill then dbg("kill"); Impact(false, dest) end
-        return
+    if db.crit and okc and crit then
+        dbg("crit")
+        Impact()
     end
-    if not db.crit then return end
-
-    local crit
-    if sub == "SWING_DAMAGE" then
-        crit = info[18]
-    elseif sub == "SPELL_DAMAGE" or sub == "RANGE_DAMAGE" or sub == "SPELL_PERIODIC_DAMAGE" then
-        crit = info[21]
+    if db.kill then
+        C_Timer.After(0.05, function()
+            local ok2, dead = pcall(UnitIsDead, "target")
+            if ok2 and dead == true and GetTime() - lastKill > 2 then
+                lastKill = GetTime()
+                dbg("kill")
+                Impact(false)
+            end
+        end)
     end
-    if crit then dbg("crit", sub); Impact(false, dest) end
 end)
 
 SLASH_IMPACTFRAMES1 = "/impact"
