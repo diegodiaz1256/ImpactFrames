@@ -3,17 +3,31 @@ local ADDON = ...
 local defaults = {
     enabled = true,
     crit = true,
+    petCrits = true, -- count crits that may come from your pet (can't tell them apart, see UNIT_COMBAT handler)
     kill = true,
     sfx = true,      -- anime hit / kill sound
     intensity = 1.0, -- 0.2 .. 1.0, scales flash alpha
     cooldown = 0.6,  -- min seconds between impacts
-    mode = "tunnel", -- "tunnel" (speed lines toward the mob, negative flicker) or "flash"
+    mode = "tunnel", -- impact shape, one of STYLES below
+    sfxStyle = "boom", -- sound style, one of SFX below
     grain = 0.7,     -- 0 .. 1, manga grain + halftone strength (tunnel mode)
     duration = 1.0,  -- 0.5 .. 2, multiplies how long the effect lasts
     nameplates = true, -- turn on enemy nameplates (the only way to know where the mob is on screen)
     minimap = true,  -- show the minimap button
     minimapAngle = 215,
 }
+
+local STYLES = { "tunnel", "burst", "slash", "shockwave", "flash", "random" }
+local SFX = { "boom", "katana", "punch", "taiko", "thunder", "random" }
+
+local function has(list, v)
+    for _, x in ipairs(list) do if x == v then return true end end
+end
+
+local function cycle(list, cur)
+    for i, v in ipairs(list) do if v == cur then return list[i % #list + 1] end end
+    return list[1]
+end
 
 local function dbg(...)
     if ImpactFramesDB and ImpactFramesDB.debug then
@@ -95,6 +109,14 @@ local originFrame = CreateFrame("Frame", nil, frame)
 originFrame:SetSize(1, 1)
 originFrame:SetPoint("CENTER", UIParent, "CENTER")
 
+-- expanding shockwave ring (burst / shockwave styles)
+local ring = frame:CreateTexture(nil, "OVERLAY", nil, 0)
+ring:SetTexture(ART .. "Ring")
+ring:SetPoint("CENTER", originFrame, "CENTER")
+ring:Hide()
+
+local style = "tunnel" -- resolved per impact (random picks one)
+
 local function ResolveOrigin(guid)
     local H = UIParent:GetHeight()
     local plate
@@ -128,25 +150,78 @@ end
 local function LayoutLines()
     local W, H = UIParent:GetSize()
     local reach = math.sqrt(W * W + H * H) -- origin can be anywhere on screen
-    for i = 1, LINES do
-        local inner = H * 0.07 * (0.6 + math.random() * 0.9)
-        geo[i] = {
-            angle = (i / LINES) * 2 * math.pi + (math.random() - 0.5) * 0.12,
-            inner = inner,
-            length = (reach - inner) * (0.45 + math.random() * 0.6),
-            thick = 5 + math.random() * 20,
-        }
+    wipe(geo)
+    if style == "burst" then
+        -- short fat spikes, like a comic explosion
+        local n = 22
+        for i = 1, n do
+            local inner = H * 0.03 * (0.5 + math.random())
+            geo[i] = {
+                angle = (i / n) * 2 * math.pi + (math.random() - 0.5) * 0.25,
+                inner = inner,
+                length = H * (0.16 + math.random() * 0.34),
+                thick = 28 + math.random() * 50,
+            }
+        end
+    elseif style == "slash" then
+        -- parallel diagonal cuts with one big slash through the target
+        local theta = math.rad((math.random(2) == 1 and 1 or -1) * (18 + math.random() * 22))
+        local n = 18
+        local spacing = H * 0.075
+        for i = 1, n do
+            local main = (i == 1)
+            geo[i] = {
+                slash = true,
+                angle = theta,
+                offset = main and 0 or (i - n / 2) * spacing + (math.random() - 0.5) * spacing,
+                shift = main and 0 or (math.random() - 0.5) * reach * 0.5,
+                length = main and reach * 1.2 or reach * (0.4 + math.random() * 0.6),
+                thick = main and 70 or 4 + math.random() * 14,
+            }
+        end
+    elseif style == "shockwave" then
+        -- fewer, longer lines; the ring does the work
+        local n = 32
+        for i = 1, n do
+            local inner = H * 0.13 * (0.8 + math.random() * 0.6)
+            geo[i] = {
+                angle = (i / n) * 2 * math.pi + (math.random() - 0.5) * 0.1,
+                inner = inner,
+                length = (reach - inner) * (0.25 + math.random() * 0.4),
+                thick = 4 + math.random() * 10,
+            }
+        end
+    else -- tunnel
+        for i = 1, LINES do
+            local inner = H * 0.07 * (0.6 + math.random() * 0.9)
+            geo[i] = {
+                angle = (i / LINES) * 2 * math.pi + (math.random() - 0.5) * 0.12,
+                inner = inner,
+                length = (reach - inner) * (0.45 + math.random() * 0.6),
+                thick = 5 + math.random() * 20,
+            }
+        end
     end
 end
 
 local function PlaceLines(zoom)
     for i, t in ipairs(lines) do
         local g = geo[i]
-        if g then
-            local mid = (g.inner + g.length / 2) * zoom
+        if not g then
+            t:Hide()
+        else
+            t:Show()
             t:ClearAllPoints()
-            t:SetSize(g.length * zoom, g.thick)
-            t:SetPoint("CENTER", originFrame, "CENTER", math.cos(g.angle) * mid, math.sin(g.angle) * mid)
+            if g.slash then
+                local dx, dy = math.cos(g.angle), math.sin(g.angle)
+                local sh = g.shift + (zoom - 1) * g.length * 0.8 -- sweep along the cut
+                t:SetSize(g.length, g.thick)
+                t:SetPoint("CENTER", originFrame, "CENTER", -dy * g.offset + dx * sh, dx * g.offset + dy * sh)
+            else
+                local mid = (g.inner + g.length / 2) * zoom
+                t:SetSize(g.length * zoom, g.thick)
+                t:SetPoint("CENTER", originFrame, "CENTER", math.cos(g.angle) * mid, math.sin(g.angle) * mid)
+            end
             t:SetRotation(g.angle)
         end
     end
@@ -154,6 +229,15 @@ end
 
 local step, elapsed, total, power, dur = 0, 0, 0, 1, 1
 local prevMode
+
+local function ShowRing(c, a)
+    if style ~= "burst" and style ~= "shockwave" then ring:Hide(); return end
+    local size = UIParent:GetHeight() * (0.12 + 0.95 * math.min(1, total / (0.2 * dur)))
+    ring:SetSize(size, size)
+    ring:SetVertexColor(c, c, c, 1)
+    ring:SetAlpha(a)
+    ring:Show()
+end
 
 local function Apply(mode, progress)
     local p = power
@@ -163,7 +247,7 @@ local function Apply(mode, progress)
     local g = ImpactFramesDB.grain * p
     if mode == "white" then
         black:SetAlpha(1); white:SetAlpha(p)
-        ShowGrain(0, 0)
+        ShowGrain(0, 0); ring:Hide()
         for _, t in ipairs(lines) do t:SetAlpha(0) end
     elseif mode == "lines" then
         ShowGrain(0, 0)
@@ -176,6 +260,7 @@ local function Apply(mode, progress)
         local bg = 0.55 + 0.4 * p -- keep the mob faintly visible through the middle
         black:SetAlpha(dark and bg or 0); white:SetAlpha(dark and 0 or bg)
         ShowGrain(dark and 1 or 0, g)
+        ShowRing(dark and 1 or 0, p * 0.9)
         if changed then
             SetLineColor(dark and 1 or 0)
             for _, t in ipairs(lines) do t:SetAlpha(p) end
@@ -186,6 +271,7 @@ local function Apply(mode, progress)
         black:SetAlpha(0); white:SetAlpha(0)
         local k = 1 - progress
         ShowGrain(1, STEPS == STEPS_TUNNEL and g * k * 0.6 or 0)
+        ShowRing(1, p * 0.9 * k)
         for _, t in ipairs(lines) do t:SetAlpha(0.9 * p * k) end
         PlaceLines(zoom)
     end
@@ -201,9 +287,17 @@ frame:SetScript("OnUpdate", function(self, dt)
         s = STEPS[step]
         if s and s[3] then LayoutLines(); SetGrain(grainIdx == 1 and 2 or 1) end
     end
-    if not s then self:Hide(); ShowGrain(0, 0); return end
+    if not s then self:Hide(); ShowGrain(0, 0); ring:Hide(); return end
     Apply(s[2], elapsed / (s[1] * dur))
 end)
+
+local function PlaySfx(kind)
+    local name = ImpactFramesDB.sfxStyle
+    if name == "random" or not has(SFX, name) then name = SFX[math.random(#SFX - 1)] end
+    local file = ART .. name:gsub("^%l", string.upper) .. (kind == "kill" and "_Kill" or "_Hit") .. ".ogg"
+    local ok, err = pcall(PlaySoundFile, file, "Master")
+    if not ok then dbg("sound failed", tostring(err)) end
+end
 
 local last = 0
 local function Impact(force, guid, kind)
@@ -215,23 +309,27 @@ local function Impact(force, guid, kind)
     dbg("impact", force and "forced" or "combat", "mode", db.mode)
     power = db.intensity
     dur = db.duration
-    STEPS =(db.mode == "flash") and STEPS_FLASH or STEPS_TUNNEL
+    style = db.mode
+    if style == "random" or not has(STYLES, style) then style = STYLES[math.random(#STYLES - 2)] end
+    STEPS = (style == "flash") and STEPS_FLASH or STEPS_TUNNEL
     ResolveOrigin(guid)
     prevMode = nil
     step, elapsed, total = 1, 0, 0
     Apply(STEPS[1][2], 0)
     frame:Show()
-    if db.sfx then
-        local ok, err = pcall(PlaySoundFile, ART .. (kind == "kill" and "Kill.ogg" or "Hit.ogg"), "Master")
-        if not ok then dbg("sound failed", tostring(err)) end
-    end
+    if db.sfx then PlaySfx(kind) end
 end
 
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("ADDON_LOADED")
 local lastKill = 0
+local lastCast = 0 -- last time the player finished a cast (used to tell own crits from pet crits)
 local InitMinimap, ToggleMenu -- defined below
 ev:SetScript("OnEvent", function(self, event, unit, action, flag)
+    if event == "UNIT_SPELLCAST_SUCCEEDED" then
+        lastCast = GetTime()
+        return
+    end
     if event == "ADDON_LOADED" then
         if unit ~= ADDON then return end
         ImpactFramesDB = ImpactFramesDB or {}
@@ -244,6 +342,7 @@ ev:SetScript("OnEvent", function(self, event, unit, action, flag)
         -- target's UNIT_COMBAT instead (crit flag) and check for death after.
         local ok, err = pcall(self.RegisterUnitEvent, self, "UNIT_COMBAT", "target")
         print("|cffff4040ImpactFrames|r UNIT_COMBAT " .. (ok and "registered" or ("FAILED: " .. tostring(err))))
+        pcall(self.RegisterUnitEvent, self, "UNIT_SPELLCAST_SUCCEEDED", "player")
         if ImpactFramesDB.nameplates then pcall(SetCVar, "nameplateShowEnemies", 1) end
         InitMinimap()
         return
@@ -256,8 +355,14 @@ ev:SetScript("OnEvent", function(self, event, unit, action, flag)
     if not db.enabled then return end
 
     if db.crit and okc and crit then
-        dbg("crit")
-        Impact(false, nil, "hit")
+        -- with a pet out and pet crits disabled, only count crits right after one of our own casts
+        local petOut = UnitExists("pet")
+        if not db.petCrits and petOut and GetTime() - lastCast > 0.5 then
+            dbg("crit ignored (pet out, no recent own cast)")
+        else
+            dbg("crit")
+            Impact(false, nil, "hit")
+        end
     end
     if db.kill then
         C_Timer.After(0.05, function()
@@ -331,7 +436,7 @@ local ACCENT = { 1, 0.25, 0.25 }
 local function BuildMenu()
     local db = ImpactFramesDB
     local m = CreateFrame("Frame", "ImpactFramesMenu", UIParent)
-    m:SetSize(320, 504)
+    m:SetSize(320, 590)
     m:SetPoint("CENTER")
     m:SetFrameStrata("DIALOG")
     m:SetMovable(true); m:EnableMouse(true); m:SetClampedToScreen(true)
@@ -399,6 +504,7 @@ local function BuildMenu()
 
     Check("Enabled", "enabled")
     Check("Impact on crits", "crit")
+    Check("Count pet crits", "petCrits")
     Check("Impact on kills", "kill")
     Check("Anime sound", "sfx")
     Check("Debug messages in chat", "debug")
@@ -411,20 +517,26 @@ local function BuildMenu()
     Slider("Manga grain", "grain", 0, 1, 0.05)
     Slider("Cooldown (s)", "cooldown", 0.1, 3, 0.1)
 
-    local modeBtn
-    local function modeText() modeBtn.label:SetText("Mode: " .. db.mode) end
-    modeBtn = Button("", 20, 130, function()
-        db.mode = (db.mode == "tunnel") and "flash" or "tunnel"; modeText()
+    local modeBtn, sfxBtn
+    local function modeText()
+        modeBtn.label:SetText("Shape: " .. db.mode)
+        sfxBtn.label:SetText("Sound: " .. db.sfxStyle)
+    end
+    modeBtn = Button("", 20, 140, function() db.mode = cycle(STYLES, db.mode); modeText() end)
+    sfxBtn = Button("", 168, 132, function()
+        db.sfxStyle = cycle(SFX, db.sfxStyle); modeText()
+        PlaySfx("hit") -- preview
     end)
     modeText()
     controls[#controls + 1] = { refresh = modeText }
+    y = y - 34
 
-    Button("Test", 160, 60, function()
+    Button("Test", 20, 140, function()
         m:Hide()
         C_Timer.After(0.15, function() Impact(true) end)
         C_Timer.After(1.0, function() m:Show() end)
     end)
-    Button("Reset", 230, 70, function()
+    Button("Reset", 168, 132, function()
         for k, v in pairs(defaults) do db[k] = v end
         for _, c in ipairs(controls) do c.refresh() end
         PlaceMinimap()
@@ -461,12 +573,16 @@ SlashCmdList.IMPACTFRAMES = function(msg)
     elseif cmd == "on" or cmd == "off" then
         db.enabled = (cmd == "on")
         print("|cffff4040ImpactFrames|r " .. (db.enabled and "ON" or "OFF"))
-    elseif cmd == "crit" or cmd == "kill" or cmd == "sound" or cmd == "debug" or cmd == "nameplates" then
-        flip(cmd == "sound" and "sfx" or cmd)
+    elseif cmd == "sound" and arg ~= "" then
+        if has(SFX, arg) then db.sfxStyle = arg end
+        print("|cffff4040ImpactFrames|r sound style: " .. db.sfxStyle .. " (" .. table.concat(SFX, "|") .. ")")
+        PlaySfx("hit")
+    elseif cmd == "crit" or cmd == "kill" or cmd == "sound" or cmd == "debug" or cmd == "nameplates" or cmd == "pets" then
+        flip(cmd == "sound" and "sfx" or cmd == "pets" and "petCrits" or cmd)
         if cmd == "nameplates" and db.nameplates then pcall(SetCVar, "nameplateShowEnemies", 1) end
     elseif cmd == "mode" then
-        if arg == "flash" or arg == "tunnel" then db.mode = arg end
-        print("|cffff4040ImpactFrames|r mode: " .. db.mode .. " (flash|tunnel)")
+        if has(STYLES, arg) then db.mode = arg end
+        print("|cffff4040ImpactFrames|r mode: " .. db.mode .. " (" .. table.concat(STYLES, "|") .. ")")
     elseif cmd == "intensity" then
         local n = tonumber(arg)
         if n then db.intensity = math.max(0.2, math.min(1, n)) end
