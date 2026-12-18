@@ -7,6 +7,9 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      CF_API_KEY: ${{ secrets.CF_API_KEY }}
+      CF_PROJECT_ID: ${{ vars.CF_PROJECT_ID }}
     steps:
       - uses: actions/checkout@v4
       - name: Package
@@ -24,3 +27,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" "ImpactFrames-${GITHUB_REF_NAME}.zip" release.json --title "$GITHUB_REF_NAME" --generate-notes
+      # Optional: only runs once the CF_API_KEY secret and CF_PROJECT_ID variable exist (see CURSEFORGE.md).
+      # A failure here never affects the GitHub release above.
+      - name: Upload to CurseForge
+        if: ${{ env.CF_API_KEY != '' && env.CF_PROJECT_ID != '' }}
+        continue-on-error: true
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+          CF_PROJECT_ID: ${{ vars.CF_PROJECT_ID }}
+          CF_GAME_VERSION_IDS: ${{ vars.CF_GAME_VERSION_IDS }}
+        run: |
+          V="${GITHUB_REF_NAME}"
+          if [ -z "$CF_GAME_VERSION_IDS" ]; then
+            echo "Set the CF_GAME_VERSION_IDS repository variable (comma separated ids)."
+            echo "Run the 'CurseForge versions' workflow to list them."
+            exit 1
+          fi
+          META=$(jq -nc --arg v "$V" --arg ids "$CF_GAME_VERSION_IDS" --arg url "https://github.com/${{ github.repository }}/releases/tag/$V" \
+            '{displayName:$v, releaseType:"release", changelogType:"markdown", changelog:("Release notes: "+$url), gameVersions:($ids|split(",")|map(tonumber))}')
+          curl --fail-with-body -sS -H "X-Api-Token: $CF_API_KEY" \
+            -F "metadata=$META" -F "file=@ImpactFrames-${V}.zip" \
+            "https://wow.curseforge.com/api/projects/${CF_PROJECT_ID}/upload-file"

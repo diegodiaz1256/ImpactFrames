@@ -1,0 +1,22 @@
+name: CurseForge versions
+# Manual helper: lists CurseForge WoW game versions so you can pick the ids for CF_GAME_VERSION_IDS.
+on:
+  workflow_dispatch:
+    inputs:
+      filter:
+        description: "Case-insensitive regex on the version name (empty = everything)"
+        required: false
+        default: ""
+jobs:
+  list:
+    runs-on: ubuntu-latest
+    env:
+      CF_API_KEY: ${{ secrets.CF_API_KEY }}
+      FILTER: ${{ inputs.filter }}
+    steps:
+      - name: List game versions
+        run: |
+          if [ -z "$CF_API_KEY" ]; then echo "Add the CF_API_KEY secret first."; exit 1; fi
+          curl --fail-with-body -sS -H "X-Api-Token: $CF_API_KEY" https://wow.curseforge.com/api/game/versions \
+            | jq -r --arg f "$FILTER" '.[] | select(.name | test($f; "i")) | "id=\(.id)\ttype=\(.gameVersionTypeID)\t\(.name)"' \
+            | sort -t= -k2 -n | tail -n 80
