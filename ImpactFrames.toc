@@ -1,0 +1,8 @@
+## Interface: 16001
+## Title: Impact Frames
+## Notes: Anime-style impact frames (flash + speed lines) on your crits and killing blows. /impact for options.
+## Author: Diego
+## Version: 0.1.0
+## SavedVariables: ImpactFramesDB
+
+ImpactFrames.lua
