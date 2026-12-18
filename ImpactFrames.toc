@@ -3,7 +3,7 @@
 ## Notes: Anime-style impact frames (speed-line tunnel on the target, negative flicker) on your crits and killing blows. /impact for options.
 ## Author: diegodiaz1256
 ## X-Website: https://github.com/diegodiaz1256/ImpactFrames
-## Version: 0.5.1
+## Version: 0.5.2
 ## IconTexture: Interface\AddOns\ImpactFrames\Icon
 ## SavedVariables: ImpactFramesDB
 

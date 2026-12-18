@@ -115,6 +115,12 @@ ring:SetTexture(ART .. "Ring")
 ring:SetPoint("CENTER", originFrame, "CENTER")
 ring:Hide()
 
+-- jagged comic starburst (burst style), two variants swapped to flicker
+local burst = frame:CreateTexture(nil, "OVERLAY", nil, 0)
+burst:SetPoint("CENTER", originFrame, "CENTER")
+burst:Hide()
+local burstIdx
+
 local style = "tunnel" -- resolved per impact (random picks one)
 
 local function ResolveOrigin(guid)
@@ -152,15 +158,15 @@ local function LayoutLines()
     local reach = math.sqrt(W * W + H * H) -- origin can be anywhere on screen
     wipe(geo)
     if style == "burst" then
-        -- short fat spikes, like a comic explosion
-        local n = 22
+        -- thin lines starting outside the starburst texture
+        local n = 44
         for i = 1, n do
-            local inner = H * 0.03 * (0.5 + math.random())
+            local inner = H * (0.4 + math.random() * 0.3)
             geo[i] = {
-                angle = (i / n) * 2 * math.pi + (math.random() - 0.5) * 0.25,
+                angle = (i / n) * 2 * math.pi + (math.random() - 0.5) * 0.2,
                 inner = inner,
-                length = H * (0.16 + math.random() * 0.34),
-                thick = 28 + math.random() * 50,
+                length = reach * (0.3 + math.random() * 0.5),
+                thick = 3 + math.random() * 9,
             }
         end
     elseif style == "slash" then
@@ -231,7 +237,22 @@ local step, elapsed, total, power, dur = 0, 0, 0, 1, 1
 local prevMode
 
 local function ShowRing(c, a)
-    if style ~= "burst" and style ~= "shockwave" then ring:Hide(); return end
+    if style == "burst" then
+        ring:Hide()
+        if burstIdx ~= grainIdx then
+            burstIdx = grainIdx
+            burst:SetTexture(ART .. "Burst" .. grainIdx)
+            burst:SetRotation(math.random() * 2 * math.pi)
+        end
+        local size = UIParent:GetHeight() * (0.45 + 0.75 * math.min(1, total / (0.14 * dur)))
+        burst:SetSize(size, size)
+        burst:SetVertexColor(c, c, c, 1)
+        burst:SetAlpha(a)
+        burst:Show()
+        return
+    end
+    burst:Hide()
+    if style ~= "shockwave" then ring:Hide(); return end
     local size = UIParent:GetHeight() * (0.12 + 0.95 * math.min(1, total / (0.2 * dur)))
     ring:SetSize(size, size)
     ring:SetVertexColor(c, c, c, 1)
@@ -247,7 +268,7 @@ local function Apply(mode, progress)
     local g = ImpactFramesDB.grain * p
     if mode == "white" then
         black:SetAlpha(1); white:SetAlpha(p)
-        ShowGrain(0, 0); ring:Hide()
+        ShowGrain(0, 0); ring:Hide(); burst:Hide()
         for _, t in ipairs(lines) do t:SetAlpha(0) end
     elseif mode == "lines" then
         ShowGrain(0, 0)
@@ -287,7 +308,7 @@ frame:SetScript("OnUpdate", function(self, dt)
         s = STEPS[step]
         if s and s[3] then LayoutLines(); SetGrain(grainIdx == 1 and 2 or 1) end
     end
-    if not s then self:Hide(); ShowGrain(0, 0); ring:Hide(); return end
+    if not s then self:Hide(); ShowGrain(0, 0); ring:Hide(); burst:Hide(); return end
     Apply(s[2], elapsed / (s[1] * dur))
 end)
 
