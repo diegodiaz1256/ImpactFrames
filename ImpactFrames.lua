@@ -140,8 +140,10 @@ local function ResolveOrigin(guid)
             end
         end)
     end
-    dbg("nameplate found:", plate and plate:GetName() or "NO", "| target:", UnitExists("target") and "yes" or "NO",
-        "| nameplateShowEnemies =", tostring(GetCVar("nameplateShowEnemies")))
+    if ImpactFramesDB.debug then
+        dbg("nameplate found:", plate and plate:GetName() or "NO", "| target:", UnitExists("target") and "yes" or "NO",
+            "| nameplateShowEnemies =", tostring(GetCVar("nameplateShowEnemies")))
+    end
     originFrame:ClearAllPoints()
     -- plate floats above the head, so drop the origin down onto the body
     local ok = plate and pcall(originFrame.SetPoint, originFrame, "CENTER", plate, "CENTER", 0, -H * 0.06)
@@ -154,6 +156,16 @@ local function ResolveOrigin(guid)
     end
 end
 
+-- line tables are pooled: building 56 fresh tables per impact is pure garbage-collector load
+local pool = {}
+local function G(i, angle, inner, length, thick, slash, offset, shift, sweep)
+    local g = pool[i]
+    if not g then g = {}; pool[i] = g end
+    g.angle, g.inner, g.length, g.thick = angle, inner, length, thick
+    g.slash, g.offset, g.shift, g.sweep = slash, offset, shift, sweep
+    geo[i] = g
+end
+
 local function LayoutLines()
     local W, H = UIParent:GetSize()
     local reach = math.sqrt(W * W + H * H) -- origin can be anywhere on screen
@@ -162,35 +174,25 @@ local function LayoutLines()
         -- thin lines starting outside the starburst texture
         local n = 40
         for i = 1, n do
-            local inner = H * (0.3 + math.random() * 0.25)
-            geo[i] = {
-                angle = (i / n) * 2 * math.pi + (math.random() - 0.5) * 0.2,
-                inner = inner,
-                length = reach * (0.35 + math.random() * 0.45),
-                thick = 6 + math.random() * 16,
-            }
+            G(i, (i / n) * 2 * math.pi + (math.random() - 0.5) * 0.2,
+                H * (0.3 + math.random() * 0.25),
+                reach * (0.35 + math.random() * 0.45),
+                6 + math.random() * 16)
         end
     elseif style == "slash" then
-        -- parallel diagonal cuts with one big slash through the target
         local sgn = math.random(2) == 1 and 1 or -1
         local theta = math.rad(sgn * (18 + math.random() * 22))
         -- main cut always passes through the target; sometimes a second cut crosses it (X)
-        geo[1] = { slash = true, angle = theta, offset = 0, shift = 0, sweep = 0, length = reach * 1.25, thick = 72 }
+        G(1, theta, 0, reach * 1.25, 72, true, 0, 0, 0)
         if math.random() < 0.5 then
-            geo[2] = { slash = true, angle = -theta * 0.85, offset = 0, shift = 0, sweep = 0, length = reach * 0.95, thick = 44 }
+            G(2, -theta * 0.85, 0, reach * 0.95, 44, true, 0, 0, 0)
         end
         local spacing = H * 0.085
         for k = -8, 8 do
             if k ~= 0 then
-                geo[#geo + 1] = {
-                    slash = true,
-                    angle = theta,
-                    offset = k * spacing + (math.random() - 0.5) * spacing * 0.8,
-                    shift = (math.random() - 0.5) * reach * 0.2,
-                    sweep = 0.25,
-                    length = reach * (0.55 + math.random() * 0.55),
-                    thick = 4 + math.random() * 9,
-                }
+                G(#geo + 1, theta, 0, reach * (0.55 + math.random() * 0.55), 4 + math.random() * 9, true,
+                    k * spacing + (math.random() - 0.5) * spacing * 0.8,
+                    (math.random() - 0.5) * reach * 0.2, 0.25)
             end
         end
     elseif style == "shockwave" then
@@ -198,22 +200,14 @@ local function LayoutLines()
         local n = 32
         for i = 1, n do
             local inner = H * 0.13 * (0.8 + math.random() * 0.6)
-            geo[i] = {
-                angle = (i / n) * 2 * math.pi + (math.random() - 0.5) * 0.1,
-                inner = inner,
-                length = (reach - inner) * (0.25 + math.random() * 0.4),
-                thick = 4 + math.random() * 10,
-            }
+            G(i, (i / n) * 2 * math.pi + (math.random() - 0.5) * 0.1, inner,
+                (reach - inner) * (0.25 + math.random() * 0.4), 4 + math.random() * 10)
         end
     else -- tunnel
         for i = 1, LINES do
             local inner = H * 0.11 * (0.7 + math.random() * 0.7) -- leave a clear spot around the mob
-            geo[i] = {
-                angle = (i / LINES) * 2 * math.pi + (math.random() - 0.5) * 0.12,
-                inner = inner,
-                length = (reach - inner) * (0.45 + math.random() * 0.6),
-                thick = 5 + math.random() * 20,
-            }
+            G(i, (i / LINES) * 2 * math.pi + (math.random() - 0.5) * 0.12, inner,
+                (reach - inner) * (0.45 + math.random() * 0.6), 5 + math.random() * 20)
         end
     end
 end
@@ -355,10 +349,40 @@ local function Impact(force, guid, kind)
     if db.sfx then PlaySfx(kind) end
 end
 
+-- Textures are only read from disk the first time they are drawn, which shows up as a stutter on
+-- the first impact (the starbursts are 1 MB each). Draw them once, nearly invisible, after login.
+local function Preload()
+    local pf = CreateFrame("Frame", nil, UIParent)
+    pf:SetFrameStrata("BACKGROUND")
+    pf:SetSize(4, 4)
+    pf:SetPoint("BOTTOMLEFT")
+    pf:SetAlpha(0.01)
+    for _, f in ipairs({ "Streak", "Slice", "Ring", "Burst1", "Burst2", "Grain1", "Grain2", "Halftone", "Icon" }) do
+        local t = pf:CreateTexture(nil, "ARTWORK")
+        t:SetSize(4, 4)
+        t:SetPoint("BOTTOMLEFT")
+        t:SetTexture(ART .. f)
+    end
+    C_Timer.After(1.5, function() pf:Hide() end)
+end
+
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("ADDON_LOADED")
 local lastKill = 0
 local lastCast = 0 -- last time the player finished a cast (used to tell own crits from pet crits)
+local killPending = false
+
+local function IsCrit(action, flag) return action == "WOUND" and flag == "CRITICAL" end
+
+local function CheckKill()
+    killPending = false
+    local ok, dead = pcall(UnitIsDead, "target")
+    if ok and dead == true and GetTime() - lastKill > 2 then
+        lastKill = GetTime()
+        dbg("kill")
+        Impact(false, nil, "kill")
+    end
+end
 local InitMinimap, ToggleMenu -- defined below
 ev:SetScript("OnEvent", function(self, event, unit, action, flag)
     if event == "UNIT_SPELLCAST_SUCCEEDED" then
@@ -380,15 +404,19 @@ ev:SetScript("OnEvent", function(self, event, unit, action, flag)
         pcall(self.RegisterUnitEvent, self, "UNIT_SPELLCAST_SUCCEEDED", "player")
         if ImpactFramesDB.nameplates then pcall(SetCVar, "nameplateShowEnemies", 1) end
         InitMinimap()
+        C_Timer.After(3, Preload)
         return
     end
 
     -- event == "UNIT_COMBAT": unit, action, flag, amount, school
+    -- This fires on every hit on the target, so keep it allocation-free (no closures, no strings).
     local db = ImpactFramesDB
-    local okc, crit = pcall(function() return action == "WOUND" and flag == "CRITICAL" end)
-    dbg("UNIT_COMBAT", pcall(tostring, action) and tostring(action), pcall(tostring, flag) and tostring(flag))
     if not db.enabled then return end
+    if db.debug then
+        dbg("UNIT_COMBAT", select(2, pcall(tostring, action)), select(2, pcall(tostring, flag)))
+    end
 
+    local okc, crit = pcall(IsCrit, action, flag)
     if db.crit and okc and crit then
         -- with a pet out and pet crits disabled, only count crits right after one of our own casts
         local petOut = UnitExists("pet")
@@ -399,15 +427,9 @@ ev:SetScript("OnEvent", function(self, event, unit, action, flag)
             Impact(false, nil, "hit")
         end
     end
-    if db.kill then
-        C_Timer.After(0.05, function()
-            local ok2, dead = pcall(UnitIsDead, "target")
-            if ok2 and dead == true and GetTime() - lastKill > 2 then
-                lastKill = GetTime()
-                dbg("kill")
-                Impact(false, nil, "kill")
-            end
-        end)
+    if db.kill and not killPending then
+        killPending = true -- one timer at a time, however many hits land in the meantime
+        C_Timer.After(0.05, CheckKill)
     end
 end)
 
@@ -605,6 +627,46 @@ SlashCmdList.IMPACTFRAMES = function(msg)
         local n = tonumber(arg)
         if n then db[cmd] = cmd == "grain" and math.max(0, math.min(1, n)) or math.max(0.5, math.min(2, n)) end
         print("|cffff4040ImpactFrames|r " .. cmd .. ": " .. db[cmd])
+    elseif cmd == "perf" then
+        -- CPU/memory per addon. Needs "/console scriptProfile 1" + /reload. "/impact perf reset" restarts the count.
+        local A = C_AddOns or {}
+        local ok, err = pcall(function()
+            if GetCVar("scriptProfile") ~= "1" then
+                print("|cffff4040ImpactFrames|r profiling is off. Type: /console scriptProfile 1  then /reload, play a bit, then /impact perf")
+                return
+            end
+            if arg == "reset" then
+                ResetCPUUsage()
+                print("|cffff4040ImpactFrames|r CPU counters reset, play a bit then /impact perf")
+                return
+            end
+            local update = UpdateAddOnCPUUsage or A.UpdateAddOnCPUUsage
+            local updateMem = UpdateAddOnMemoryUsage or A.UpdateAddOnMemoryUsage
+            update(); if updateMem then updateMem() end
+            local count = (A.GetNumAddOns or GetNumAddOns)()
+            local info = A.GetAddOnInfo or GetAddOnInfo
+            local cpu = A.GetAddOnCPUUsage or GetAddOnCPUUsage
+            local mem = A.GetAddOnMemoryUsage or GetAddOnMemoryUsage
+            local rows, total = {}, 0
+            for i = 1, count do
+                local name = info(i)
+                local ms = cpu(i) or 0
+                total = total + ms
+                rows[#rows + 1] = { name = name, ms = ms, kb = mem and mem(i) or 0 }
+            end
+            table.sort(rows, function(a, b) return a.ms > b.ms end)
+            print(("|cffff4040ImpactFrames|r CPU since reset: %.0f ms total"):format(total))
+            for i = 1, math.min(8, #rows) do
+                local r = rows[i]
+                print(("  %d. %s  %.0f ms (%.0f%%)  %.0f KB"):format(i, r.name, r.ms, total > 0 and r.ms / total * 100 or 0, r.kb))
+            end
+            for i, r in ipairs(rows) do
+                if r.name == ADDON then
+                    print(("  ImpactFrames: #%d  %.1f ms (%.1f%%)  %.0f KB"):format(i, r.ms, total > 0 and r.ms / total * 100 or 0, r.kb))
+                end
+            end
+        end)
+        if not ok then print("|cffff4040ImpactFrames|r perf failed: " .. tostring(err)) end
     elseif cmd == "on" or cmd == "off" then
         db.enabled = (cmd == "on")
         print("|cffff4040ImpactFrames|r " .. (db.enabled and "ON" or "OFF"))
