@@ -4,12 +4,13 @@ local defaults = {
     enabled = true,
     crit = true,
     kill = true,
-    sound = false,
+    sfx = true,      -- anime hit / kill sound
     intensity = 1.0, -- 0.2 .. 1.0, scales flash alpha
     cooldown = 0.6,  -- min seconds between impacts
     mode = "tunnel", -- "tunnel" (speed lines toward the mob, negative flicker) or "flash"
     grain = 0.7,     -- 0 .. 1, manga grain + halftone strength (tunnel mode)
     duration = 1.0,  -- 0.5 .. 2, multiplies how long the effect lasts
+    nameplates = true, -- turn on enemy nameplates (the only way to know where the mob is on screen)
     minimap = true,  -- show the minimap button
     minimapAngle = 215,
 }
@@ -110,6 +111,8 @@ local function ResolveOrigin(guid)
             end
         end)
     end
+    dbg("nameplate found:", plate and plate:GetName() or "NO", "| target:", UnitExists("target") and "yes" or "NO",
+        "| nameplateShowEnemies =", tostring(GetCVar("nameplateShowEnemies")))
     originFrame:ClearAllPoints()
     -- plate floats above the head, so drop the origin down onto the body
     local ok = plate and pcall(originFrame.SetPoint, originFrame, "CENTER", plate, "CENTER", 0, -H * 0.06)
@@ -203,7 +206,7 @@ frame:SetScript("OnUpdate", function(self, dt)
 end)
 
 local last = 0
-local function Impact(force, guid)
+local function Impact(force, guid, kind)
     local db = ImpactFramesDB
     if not force and not db.enabled then return end
     local now = GetTime()
@@ -218,7 +221,10 @@ local function Impact(force, guid)
     step, elapsed, total = 1, 0, 0
     Apply(STEPS[1][2], 0)
     frame:Show()
-    if db.sound then PlaySound(SOUNDKIT and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON or 856) end
+    if db.sfx then
+        local ok, err = pcall(PlaySoundFile, ART .. (kind == "kill" and "Kill.ogg" or "Hit.ogg"), "Master")
+        if not ok then dbg("sound failed", tostring(err)) end
+    end
 end
 
 local ev = CreateFrame("Frame")
@@ -238,6 +244,7 @@ ev:SetScript("OnEvent", function(self, event, unit, action, flag)
         -- target's UNIT_COMBAT instead (crit flag) and check for death after.
         local ok, err = pcall(self.RegisterUnitEvent, self, "UNIT_COMBAT", "target")
         print("|cffff4040ImpactFrames|r UNIT_COMBAT " .. (ok and "registered" or ("FAILED: " .. tostring(err))))
+        if ImpactFramesDB.nameplates then pcall(SetCVar, "nameplateShowEnemies", 1) end
         InitMinimap()
         return
     end
@@ -250,7 +257,7 @@ ev:SetScript("OnEvent", function(self, event, unit, action, flag)
 
     if db.crit and okc and crit then
         dbg("crit")
-        Impact()
+        Impact(false, nil, "hit")
     end
     if db.kill then
         C_Timer.After(0.05, function()
@@ -258,7 +265,7 @@ ev:SetScript("OnEvent", function(self, event, unit, action, flag)
             if ok2 and dead == true and GetTime() - lastKill > 2 then
                 lastKill = GetTime()
                 dbg("kill")
-                Impact(false)
+                Impact(false, nil, "kill")
             end
         end)
     end
@@ -324,7 +331,7 @@ local ACCENT = { 1, 0.25, 0.25 }
 local function BuildMenu()
     local db = ImpactFramesDB
     local m = CreateFrame("Frame", "ImpactFramesMenu", UIParent)
-    m:SetSize(320, 478)
+    m:SetSize(320, 504)
     m:SetPoint("CENTER")
     m:SetFrameStrata("DIALOG")
     m:SetMovable(true); m:EnableMouse(true); m:SetClampedToScreen(true)
@@ -393,8 +400,11 @@ local function BuildMenu()
     Check("Enabled", "enabled")
     Check("Impact on crits", "crit")
     Check("Impact on kills", "kill")
-    Check("Sound", "sound")
+    Check("Anime sound", "sfx")
     Check("Debug messages in chat", "debug")
+    Check("Enemy nameplates on (aims the tunnel)", "nameplates", function()
+        if db.nameplates then pcall(SetCVar, "nameplateShowEnemies", 1) end
+    end)
     Check("Show minimap button", "minimap", PlaceMinimap)
     Slider("Intensity", "intensity", 0.2, 1, 0.05)
     Slider("Duration (x)", "duration", 0.5, 2, 0.05)
@@ -451,8 +461,9 @@ SlashCmdList.IMPACTFRAMES = function(msg)
     elseif cmd == "on" or cmd == "off" then
         db.enabled = (cmd == "on")
         print("|cffff4040ImpactFrames|r " .. (db.enabled and "ON" or "OFF"))
-    elseif cmd == "crit" or cmd == "kill" or cmd == "sound" or cmd == "debug" then
-        flip(cmd)
+    elseif cmd == "crit" or cmd == "kill" or cmd == "sound" or cmd == "debug" or cmd == "nameplates" then
+        flip(cmd == "sound" and "sfx" or cmd)
+        if cmd == "nameplates" and db.nameplates then pcall(SetCVar, "nameplateShowEnemies", 1) end
     elseif cmd == "mode" then
         if arg == "flash" or arg == "tunnel" then db.mode = arg end
         print("|cffff4040ImpactFrames|r mode: " .. db.mode .. " (flash|tunnel)")
