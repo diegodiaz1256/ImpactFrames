@@ -37,6 +37,7 @@ end
 
 local LINES = 56
 local STREAK = "Interface\\AddOns\\ImpactFrames\\Streak"
+local SLICE = "Interface\\AddOns\\ImpactFrames\\Slice"
 local STEPS_FLASH = {
     -- { duration, mode, relayout }
     { 0.045, "white" },
@@ -159,31 +160,38 @@ local function LayoutLines()
     wipe(geo)
     if style == "burst" then
         -- thin lines starting outside the starburst texture
-        local n = 44
+        local n = 40
         for i = 1, n do
-            local inner = H * (0.4 + math.random() * 0.3)
+            local inner = H * (0.3 + math.random() * 0.25)
             geo[i] = {
                 angle = (i / n) * 2 * math.pi + (math.random() - 0.5) * 0.2,
                 inner = inner,
-                length = reach * (0.3 + math.random() * 0.5),
-                thick = 3 + math.random() * 9,
+                length = reach * (0.35 + math.random() * 0.45),
+                thick = 6 + math.random() * 16,
             }
         end
     elseif style == "slash" then
         -- parallel diagonal cuts with one big slash through the target
-        local theta = math.rad((math.random(2) == 1 and 1 or -1) * (18 + math.random() * 22))
-        local n = 18
-        local spacing = H * 0.075
-        for i = 1, n do
-            local main = (i == 1)
-            geo[i] = {
-                slash = true,
-                angle = theta,
-                offset = main and 0 or (i - n / 2) * spacing + (math.random() - 0.5) * spacing,
-                shift = main and 0 or (math.random() - 0.5) * reach * 0.5,
-                length = main and reach * 1.2 or reach * (0.4 + math.random() * 0.6),
-                thick = main and 70 or 4 + math.random() * 14,
-            }
+        local sgn = math.random(2) == 1 and 1 or -1
+        local theta = math.rad(sgn * (18 + math.random() * 22))
+        -- main cut always passes through the target; sometimes a second cut crosses it (X)
+        geo[1] = { slash = true, angle = theta, offset = 0, shift = 0, sweep = 0, length = reach * 1.25, thick = 72 }
+        if math.random() < 0.5 then
+            geo[2] = { slash = true, angle = -theta * 0.85, offset = 0, shift = 0, sweep = 0, length = reach * 0.95, thick = 44 }
+        end
+        local spacing = H * 0.085
+        for k = -8, 8 do
+            if k ~= 0 then
+                geo[#geo + 1] = {
+                    slash = true,
+                    angle = theta,
+                    offset = k * spacing + (math.random() - 0.5) * spacing * 0.8,
+                    shift = (math.random() - 0.5) * reach * 0.2,
+                    sweep = 0.25,
+                    length = reach * (0.55 + math.random() * 0.55),
+                    thick = 4 + math.random() * 9,
+                }
+            end
         end
     elseif style == "shockwave" then
         -- fewer, longer lines; the ring does the work
@@ -199,7 +207,7 @@ local function LayoutLines()
         end
     else -- tunnel
         for i = 1, LINES do
-            local inner = H * 0.07 * (0.6 + math.random() * 0.9)
+            local inner = H * 0.11 * (0.7 + math.random() * 0.7) -- leave a clear spot around the mob
             geo[i] = {
                 angle = (i / LINES) * 2 * math.pi + (math.random() - 0.5) * 0.12,
                 inner = inner,
@@ -218,9 +226,14 @@ local function PlaceLines(zoom)
         else
             t:Show()
             t:ClearAllPoints()
+            local kind = g.slash and "slice" or "streak"
+            if t.kind ~= kind then
+                t:SetTexture(g.slash and SLICE or STREAK)
+                t.kind = kind
+            end
             if g.slash then
                 local dx, dy = math.cos(g.angle), math.sin(g.angle)
-                local sh = g.shift + (zoom - 1) * g.length * 0.8 -- sweep along the cut
+                local sh = g.shift + (zoom - 1) * g.length * g.sweep -- parallel streaks sweep, the main cuts stay put
                 t:SetSize(g.length, g.thick)
                 t:SetPoint("CENTER", originFrame, "CENTER", -dy * g.offset + dx * sh, dx * g.offset + dy * sh)
             else
@@ -236,9 +249,10 @@ end
 local step, elapsed, total, power, dur = 0, 0, 0, 1, 1
 local prevMode
 
-local function ShowRing(c, a)
+local function ShowRing(c, a, fading)
     if style == "burst" then
         ring:Hide()
+        if fading then burst:Hide(); return end -- a half-transparent star looks ghostly, drop it
         if burstIdx ~= grainIdx then
             burstIdx = grainIdx
             burst:SetTexture(ART .. "Burst" .. grainIdx)
@@ -278,7 +292,7 @@ local function Apply(mode, progress)
         for _, t in ipairs(lines) do t:SetAlpha(p) end
     elseif mode == "invA" or mode == "invB" then
         local dark = (mode == "invA")
-        local bg = 0.55 + 0.4 * p -- keep the mob faintly visible through the middle
+        local bg = 0.5 + 0.4 * p -- keep the mob faintly visible through the middle
         black:SetAlpha(dark and bg or 0); white:SetAlpha(dark and 0 or bg)
         ShowGrain(dark and 1 or 0, g)
         ShowRing(dark and 1 or 0, p * 0.9)
@@ -292,7 +306,7 @@ local function Apply(mode, progress)
         black:SetAlpha(0); white:SetAlpha(0)
         local k = 1 - progress
         ShowGrain(1, STEPS == STEPS_TUNNEL and g * k * 0.6 or 0)
-        ShowRing(1, p * 0.9 * k)
+        ShowRing(1, p * 0.9 * k, true)
         for _, t in ipairs(lines) do t:SetAlpha(0.9 * p * k) end
         PlaceLines(zoom)
     end
@@ -329,7 +343,7 @@ local function Impact(force, guid, kind)
     last = now
     dbg("impact", force and "forced" or "combat", "mode", db.mode)
     power = db.intensity
-    dur = db.duration
+    dur = db.duration * (kind == "kill" and 1.3 or 1) -- kills linger a bit longer
     style = db.mode
     if style == "random" or not has(STYLES, style) then style = STYLES[math.random(#STYLES - 2)] end
     STEPS = (style == "flash") and STEPS_FLASH or STEPS_TUNNEL
