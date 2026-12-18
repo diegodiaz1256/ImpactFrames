@@ -1,9 +1,9 @@
 ## Interface: 16001
 ## Title: Impact Frames
-## Notes: Anime-style impact frames (inverted silhouette or flash + speed lines) on your crits and killing blows. /impact for options.
+## Notes: Anime-style impact frames (speed-line tunnel on the target, negative flicker) on your crits and killing blows. /impact for options.
 ## Author: diegodiaz1256
 ## X-Website: https://github.com/diegodiaz1256/ImpactFrames
-## Version: 0.2.0
+## Version: 0.3.0
 ## SavedVariables: ImpactFramesDB
 
 ImpactFrames.lua

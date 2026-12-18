@@ -1,6 +1,6 @@
 # ImpactFrames
 
-Anime-style impact frames (white flash + black screen with speed lines) for WoW Forever (Classic API, Interface 16001).
+Anime-style impact frames for WoW Forever (Classic API, Interface 16001): speed-line tunnel converging on the mob you hit, with negative flicker. Needs enemy nameplates (V) to aim at the mob; falls back to screen center.
 
 Fires on your critical hits and killing blows.
 
@@ -8,7 +8,7 @@ Fires on your critical hits and killing blows.
 Copy the `ImpactFrames` folder to `World of Warcraft/_forever_/Interface/AddOns/`.
 
 ## Commands
-`/impact test | on | off | mode flash/invert | crit | kill | sound | intensity <0.2-1> | cd <sec>`
+`/impact test | on | off | mode flash/tunnel | crit | kill | sound | intensity <0.2-1> | cd <sec>`
 
 Flashes are fast. Lower `intensity` or `/impact off` if you are photosensitive.
 
