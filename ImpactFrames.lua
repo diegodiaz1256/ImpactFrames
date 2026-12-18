@@ -26,11 +26,11 @@ local STEPS_FLASH = {
     { 0.090, "fade" },
 }
 local STEPS_TUNNEL = {
-    { 0.035, "white" },
-    { 0.060, "invA", true }, -- dark bg, white lines
-    { 0.060, "invB" },       -- same lines, negative
-    { 0.060, "invA", true }, -- new lines
-    { 0.130, "fade" },
+    { 0.025, "white" },
+    { 0.040, "invA", true }, -- dark bg, white lines
+    { 0.040, "invB" },       -- same lines, negative
+    { 0.040, "invA", true }, -- new lines
+    { 0.070, "fade" },
 }
 local STEPS = STEPS_FLASH
 
@@ -128,7 +128,7 @@ local function Apply(mode, progress)
     local p = power
     local changed = mode ~= prevMode
     prevMode = mode
-    local zoom = 1 + 0.4 * math.min(1, total / 0.4)
+    local zoom = 1 + 0.4 * math.min(1, total / 0.22)
     if mode == "white" then
         black:SetAlpha(1); white:SetAlpha(p)
         for _, t in ipairs(lines) do t:SetAlpha(0) end
