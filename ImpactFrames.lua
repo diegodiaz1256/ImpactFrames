@@ -10,6 +10,12 @@ local defaults = {
     mode = "invert", -- "invert" (silhouette negative) or "flash"
 }
 
+local function dbg(...)
+    if ImpactFramesDB and ImpactFramesDB.debug then
+        print("|cffff4040IF-debug|r", ...)
+    end
+end
+
 local LINES = 28
 local STEPS_FLASH = {
     -- { duration, mode }
@@ -54,13 +60,15 @@ model:Hide()
 -- positional signature (classic) first, table signature (modern) as fallback
 local function Light(m, ambient)
     local a = ambient and 1 or 0
-    local ok = pcall(m.SetLight, m, true, false, 0, 0, 0, a * 4, a, a, a, 0, a, a, a)
+    local ok, err = pcall(m.SetLight, m, true, false, 0, 0, 0, a * 4, a, a, a, 0, a, a, a)
+    dbg("SetLight positional", ambient and "white" or "black", ok and "ok" or ("ERR " .. tostring(err)))
     if not ok then
-        pcall(m.SetLight, m, true, {
+        local ok2, err2 = pcall(m.SetLight, m, true, {
             omnidirectional = false, point = CreateVector3D and CreateVector3D(0, 0, 0) or { x = 0, y = 0, z = 0 },
             ambientIntensity = a * 4, ambientColor = CreateColor and CreateColor(a, a, a) or { r = a, g = a, b = a },
             diffuseIntensity = 0, diffuseColor = CreateColor and CreateColor(a, a, a) or { r = a, g = a, b = a },
         })
+        dbg("SetLight table", ok2 and "ok" or ("ERR " .. tostring(err2)))
     end
 end
 
@@ -71,6 +79,7 @@ local function SetupModel()
     model:SetSize(h * 1.1, h * 1.1)
     model:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
     model:SetUnit(unit)
+    dbg("model unit", unit, UnitName(unit), "size", math.floor(h * 1.1))
     pcall(model.SetPortraitZoom, model, 0)
     pcall(model.SetRotation, model, 0.5)
 end
@@ -142,6 +151,7 @@ local function Impact(force)
     local now = GetTime()
     if not force and now - last < db.cooldown then return end
     last = now
+    dbg("impact", force and "forced" or "combat", "mode", db.mode)
     power = db.intensity
     STEPS = (db.mode == "flash") and STEPS_FLASH or STEPS_INVERT
     frame.laid = false
@@ -172,7 +182,7 @@ ev:SetScript("OnEvent", function(self, event, name)
     local db = ImpactFramesDB
 
     if sub == "PARTY_KILL" then
-        if db.kill then Impact() end
+        if db.kill then dbg("kill"); Impact() end
         return
     end
     if not db.crit then return end
@@ -183,7 +193,7 @@ ev:SetScript("OnEvent", function(self, event, name)
     elseif sub == "SPELL_DAMAGE" or sub == "RANGE_DAMAGE" or sub == "SPELL_PERIODIC_DAMAGE" then
         crit = select(21, CombatLogGetCurrentEventInfo())
     end
-    if crit then Impact() end
+    if crit then dbg("crit", sub); Impact() end
 end)
 
 SLASH_IMPACTFRAMES1 = "/impact"
@@ -197,12 +207,14 @@ SlashCmdList.IMPACTFRAMES = function(msg)
     end
     if cmd == "test" or cmd == "" then
         Impact(true)
-        if cmd == "" then print("|cffff4040ImpactFrames|r /impact test|on|mode|mode flash/invert|crit|kill|sound|intensity <0.2-1>|cd <sec>") end
+        if cmd == "" then print("|cffff4040ImpactFrames|r /impact test|on|mode|mode flash/invert|debug|crit|kill|sound|intensity <0.2-1>|cd <sec>") end
     elseif cmd == "on" or cmd == "off" then
         db.enabled = (cmd == "on")
         print("|cffff4040ImpactFrames|r " .. (db.enabled and "ON" or "OFF"))
     elseif cmd == "crit" or cmd == "kill" or cmd == "sound" then
         flip(cmd)
+    elseif cmd == "debug" then
+        flip("debug")
     elseif cmd == "mode" then
         if arg == "flash" or arg == "invert" then db.mode = arg end
         print("|cffff4040ImpactFrames|r mode: " .. db.mode .. " (flash|invert)")
