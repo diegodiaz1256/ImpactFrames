@@ -8,6 +8,8 @@ local defaults = {
     intensity = 1.0, -- 0.2 .. 1.0, scales flash alpha
     cooldown = 0.6,  -- min seconds between impacts
     mode = "tunnel", -- "tunnel" (speed lines toward the mob, negative flicker) or "flash"
+    grain = 0.7,     -- 0 .. 1, manga grain + halftone strength (tunnel mode)
+    duration = 1.0,  -- 0.5 .. 2, multiplies how long the effect lasts
 }
 
 local function dbg(...)
@@ -55,6 +57,30 @@ for i = 1, LINES do
     lines[i] = t
 end
 local geo = {} -- per-line { angle, inner, length, thick }
+
+-- manga texture: film grain (two variants, swapped to flicker) + screentone dots
+local ART = "Interface\\AddOns\\ImpactFrames\\"
+local grain = frame:CreateTexture(nil, "OVERLAY", nil, 2)
+grain:SetAllPoints()
+local tone = frame:CreateTexture(nil, "OVERLAY", nil, 1)
+tone:SetAllPoints()
+pcall(function()
+    tone:SetTexture(ART .. "Halftone", "REPEAT", "REPEAT")
+    tone:SetHorizTile(true); tone:SetVertTile(true)
+end)
+local grainIdx = 1
+local function SetGrain(i)
+    grainIdx = i
+    pcall(function()
+        grain:SetTexture(ART .. "Grain" .. i, "REPEAT", "REPEAT")
+        grain:SetHorizTile(true); grain:SetVertTile(true)
+    end)
+end
+SetGrain(1)
+local function ShowGrain(c, a)
+    grain:SetVertexColor(c, c, c, 1); tone:SetVertexColor(c, c, c, 1)
+    grain:SetAlpha(a * 0.9); tone:SetAlpha(a * 0.3)
+end
 
 local function SetLineColor(c)
     for _, t in ipairs(lines) do t:SetVertexColor(c, c, c, 1) end
@@ -121,18 +147,21 @@ local function PlaceLines(zoom)
     end
 end
 
-local step, elapsed, total, power = 0, 0, 0, 1
+local step, elapsed, total, power, dur = 0, 0, 0, 1, 1
 local prevMode
 
 local function Apply(mode, progress)
     local p = power
     local changed = mode ~= prevMode
     prevMode = mode
-    local zoom = 1 + 0.4 * math.min(1, total / 0.22)
+    local zoom = 1 + 0.4 * math.min(1, total / (0.22 * dur))
+    local g = ImpactFramesDB.grain * p
     if mode == "white" then
         black:SetAlpha(1); white:SetAlpha(p)
+        ShowGrain(0, 0)
         for _, t in ipairs(lines) do t:SetAlpha(0) end
     elseif mode == "lines" then
+        ShowGrain(0, 0)
         black:SetAlpha(0.35 + 0.65 * p); white:SetAlpha(0)
         if changed then SetLineColor(1); LayoutLines() end
         PlaceLines(1)
@@ -141,6 +170,7 @@ local function Apply(mode, progress)
         local dark = (mode == "invA")
         local bg = 0.55 + 0.4 * p -- keep the mob faintly visible through the middle
         black:SetAlpha(dark and bg or 0); white:SetAlpha(dark and 0 or bg)
+        ShowGrain(dark and 1 or 0, g)
         if changed then
             SetLineColor(dark and 1 or 0)
             for _, t in ipairs(lines) do t:SetAlpha(p) end
@@ -150,6 +180,7 @@ local function Apply(mode, progress)
         if changed then SetLineColor(1) end
         black:SetAlpha(0); white:SetAlpha(0)
         local k = 1 - progress
+        ShowGrain(1, STEPS == STEPS_TUNNEL and g * k * 0.6 or 0)
         for _, t in ipairs(lines) do t:SetAlpha(0.9 * p * k) end
         PlaceLines(zoom)
     end
@@ -159,14 +190,14 @@ frame:SetScript("OnUpdate", function(self, dt)
     elapsed = elapsed + dt
     total = total + dt
     local s = STEPS[step]
-    while s and elapsed >= s[1] do
-        elapsed = elapsed - s[1]
+    while s and elapsed >= s[1] * dur do
+        elapsed = elapsed - s[1] * dur
         step = step + 1
         s = STEPS[step]
-        if s and s[3] then LayoutLines() end
+        if s and s[3] then LayoutLines(); SetGrain(grainIdx == 1 and 2 or 1) end
     end
-    if not s then self:Hide(); return end
-    Apply(s[2], elapsed / s[1])
+    if not s then self:Hide(); ShowGrain(0, 0); return end
+    Apply(s[2], elapsed / (s[1] * dur))
 end)
 
 local last = 0
@@ -178,7 +209,8 @@ local function Impact(force, guid)
     last = now
     dbg("impact", force and "forced" or "combat", "mode", db.mode)
     power = db.intensity
-    STEPS = (db.mode == "flash") and STEPS_FLASH or STEPS_TUNNEL
+    dur = db.duration
+    STEPS =(db.mode == "flash") and STEPS_FLASH or STEPS_TUNNEL
     ResolveOrigin(guid)
     prevMode = nil
     step, elapsed, total = 1, 0, 0
@@ -228,6 +260,113 @@ ev:SetScript("OnEvent", function(self, event, unit, action, flag)
     end
 end)
 
+-- Options menu (template-free so it survives UI template changes)
+local menu
+local ACCENT = { 1, 0.25, 0.25 }
+
+local function BuildMenu()
+    local db = ImpactFramesDB
+    local m = CreateFrame("Frame", "ImpactFramesMenu", UIParent)
+    m:SetSize(320, 452)
+    m:SetPoint("CENTER")
+    m:SetFrameStrata("DIALOG")
+    m:SetMovable(true); m:EnableMouse(true); m:SetClampedToScreen(true)
+    m:RegisterForDrag("LeftButton")
+    m:SetScript("OnDragStart", m.StartMoving)
+    m:SetScript("OnDragStop", m.StopMovingOrSizing)
+    tinsert(UISpecialFrames, "ImpactFramesMenu")
+
+    local bg = m:CreateTexture(nil, "BACKGROUND"); bg:SetAllPoints(); bg:SetColorTexture(0.06, 0.06, 0.08, 0.95)
+    local bar = m:CreateTexture(nil, "BORDER"); bar:SetPoint("TOPLEFT"); bar:SetPoint("TOPRIGHT"); bar:SetHeight(3)
+    bar:SetColorTexture(unpack(ACCENT))
+    local title = m:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    title:SetPoint("TOPLEFT", 20, -14); title:SetText("Impact Frames")
+
+    local x = CreateFrame("Button", nil, m); x:SetSize(24, 24); x:SetPoint("TOPRIGHT", -6, -8)
+    local xt = x:CreateFontString(nil, "OVERLAY", "GameFontNormal"); xt:SetPoint("CENTER"); xt:SetText("X")
+    x:SetScript("OnClick", function() m:Hide() end)
+
+    local controls, y = {}, -46
+
+    local function Check(label, key)
+        local b = CreateFrame("Button", nil, m); b:SetSize(280, 22); b:SetPoint("TOPLEFT", 20, y)
+        local box = b:CreateTexture(nil, "ARTWORK"); box:SetSize(16, 16); box:SetPoint("LEFT"); box:SetColorTexture(0.25, 0.25, 0.3, 1)
+        local tick = b:CreateTexture(nil, "OVERLAY"); tick:SetSize(10, 10); tick:SetPoint("CENTER", box); tick:SetColorTexture(unpack(ACCENT))
+        local fs = b:CreateFontString(nil, "OVERLAY", "GameFontHighlight"); fs:SetPoint("LEFT", box, "RIGHT", 8, 0); fs:SetText(label)
+        b.refresh = function() tick:SetShown(db[key] and true or false) end
+        b:SetScript("OnClick", function() db[key] = not db[key]; b.refresh() end)
+        b.refresh(); controls[#controls + 1] = b
+        y = y - 26
+    end
+
+    local function Slider(label, key, lo, hi, stepSize)
+        local fs = m:CreateFontString(nil, "OVERLAY", "GameFontHighlight"); fs:SetPoint("TOPLEFT", 20, y)
+        local s = CreateFrame("Slider", nil, m); s:SetSize(280, 16); s:SetPoint("TOPLEFT", 20, y - 20)
+        s:SetOrientation("HORIZONTAL"); s:SetMinMaxValues(lo, hi); s:SetValueStep(stepSize)
+        pcall(s.SetObeyStepOnDrag, s, true)
+        local rail = s:CreateTexture(nil, "BACKGROUND"); rail:SetPoint("LEFT"); rail:SetPoint("RIGHT"); rail:SetHeight(4)
+        rail:SetColorTexture(0.25, 0.25, 0.3, 1)
+        local thumb = s:CreateTexture(nil, "OVERLAY"); thumb:SetSize(10, 16); thumb:SetColorTexture(unpack(ACCENT))
+        s:SetThumbTexture(thumb)
+        local function text(v) fs:SetText(("%s: %.2f"):format(label, v)) end
+        s:SetValue(db[key]); text(db[key])
+        s:SetScript("OnValueChanged", function(_, v)
+            v = math.floor(v / stepSize + 0.5) * stepSize
+            db[key] = v; text(v)
+        end)
+        s.refresh = function() s:SetValue(db[key]); text(db[key]) end
+        controls[#controls + 1] = s
+        y = y - 46
+    end
+
+    local function Button(label, anchorX, w, onClick)
+        local b = CreateFrame("Button", nil, m); b:SetSize(w, 26); b:SetPoint("TOPLEFT", anchorX, y)
+        local t = b:CreateTexture(nil, "BACKGROUND"); t:SetAllPoints(); t:SetColorTexture(0.2, 0.2, 0.26, 1)
+        local fs = b:CreateFontString(nil, "OVERLAY", "GameFontHighlight"); fs:SetPoint("CENTER"); fs:SetText(label)
+        b.label = fs
+        b:SetScript("OnEnter", function() t:SetColorTexture(0.3, 0.3, 0.38, 1) end)
+        b:SetScript("OnLeave", function() t:SetColorTexture(0.2, 0.2, 0.26, 1) end)
+        b:SetScript("OnClick", onClick)
+        return b
+    end
+
+    Check("Enabled", "enabled")
+    Check("Impact on crits", "crit")
+    Check("Impact on kills", "kill")
+    Check("Sound", "sound")
+    Check("Debug messages in chat", "debug")
+    Slider("Intensity", "intensity", 0.2, 1, 0.05)
+    Slider("Duration (x)", "duration", 0.5, 2, 0.05)
+    Slider("Manga grain", "grain", 0, 1, 0.05)
+    Slider("Cooldown (s)", "cooldown", 0.1, 3, 0.1)
+
+    local modeBtn
+    local function modeText() modeBtn.label:SetText("Mode: " .. db.mode) end
+    modeBtn = Button("", 20, 130, function()
+        db.mode = (db.mode == "tunnel") and "flash" or "tunnel"; modeText()
+    end)
+    modeText()
+    controls[#controls + 1] = { refresh = modeText }
+
+    Button("Test", 160, 60, function()
+        m:Hide()
+        C_Timer.After(0.15, function() Impact(true) end)
+        C_Timer.After(1.0, function() m:Show() end)
+    end)
+    Button("Reset", 230, 70, function()
+        for k, v in pairs(defaults) do db[k] = v end
+        for _, c in ipairs(controls) do c.refresh() end
+    end)
+
+    m:Hide()
+    return m
+end
+
+local function ToggleMenu()
+    if not menu then menu = BuildMenu() end
+    if menu:IsShown() then menu:Hide() else menu:Show() end
+end
+
 SLASH_IMPACTFRAMES1 = "/impact"
 SlashCmdList.IMPACTFRAMES = function(msg)
     local db = ImpactFramesDB
@@ -237,9 +376,16 @@ SlashCmdList.IMPACTFRAMES = function(msg)
         db[key] = not db[key]
         print("|cffff4040ImpactFrames|r " .. key .. ": " .. (db[key] and "ON" or "OFF"))
     end
-    if cmd == "test" or cmd == "" then
+    if cmd == "" or cmd == "menu" then
+        ToggleMenu()
+    elseif cmd == "test" then
         Impact(true)
-        if cmd == "" then print("|cffff4040ImpactFrames|r /impact test|on|off|mode flash/tunnel|debug|crit|kill|sound|intensity <0.2-1>|cd <sec>") end
+    elseif cmd == "help" then
+        print("|cffff4040ImpactFrames|r /impact (menu)|test|on|off|mode flash/tunnel|debug|crit|kill|sound|intensity <0.2-1>|grain <0-1>|duration <0.5-2>|cd <sec>")
+    elseif cmd == "grain" or cmd == "duration" then
+        local n = tonumber(arg)
+        if n then db[cmd] = cmd == "grain" and math.max(0, math.min(1, n)) or math.max(0.5, math.min(2, n)) end
+        print("|cffff4040ImpactFrames|r " .. cmd .. ": " .. db[cmd])
     elseif cmd == "on" or cmd == "off" then
         db.enabled = (cmd == "on")
         print("|cffff4040ImpactFrames|r " .. (db.enabled and "ON" or "OFF"))
