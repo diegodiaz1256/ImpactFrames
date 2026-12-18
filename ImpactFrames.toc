@@ -1,4 +1,4 @@
-## Interface: 16001
+## Interface: 16001, 16002
 ## Title: Impact Frames
 ## Notes: Anime-style impact frames (speed-line tunnel on the target, negative flicker) on your crits and killing blows. /impact for options.
 ## Author: diegodiaz1256
