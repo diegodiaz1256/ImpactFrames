@@ -10,6 +10,8 @@ local defaults = {
     mode = "tunnel", -- "tunnel" (speed lines toward the mob, negative flicker) or "flash"
     grain = 0.7,     -- 0 .. 1, manga grain + halftone strength (tunnel mode)
     duration = 1.0,  -- 0.5 .. 2, multiplies how long the effect lasts
+    minimap = true,  -- show the minimap button
+    minimapAngle = 215,
 }
 
 local function dbg(...)
@@ -222,6 +224,7 @@ end
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("ADDON_LOADED")
 local lastKill = 0
+local InitMinimap, ToggleMenu -- defined below
 ev:SetScript("OnEvent", function(self, event, unit, action, flag)
     if event == "ADDON_LOADED" then
         if unit ~= ADDON then return end
@@ -235,6 +238,7 @@ ev:SetScript("OnEvent", function(self, event, unit, action, flag)
         -- target's UNIT_COMBAT instead (crit flag) and check for death after.
         local ok, err = pcall(self.RegisterUnitEvent, self, "UNIT_COMBAT", "target")
         print("|cffff4040ImpactFrames|r UNIT_COMBAT " .. (ok and "registered" or ("FAILED: " .. tostring(err))))
+        InitMinimap()
         return
     end
 
@@ -260,6 +264,59 @@ ev:SetScript("OnEvent", function(self, event, unit, action, flag)
     end
 end)
 
+-- Minimap button: drag around the edge, left = menu, right = test
+local miniBtn
+local function PlaceMinimap()
+    if not miniBtn then return end
+    local db = ImpactFramesDB
+    miniBtn:SetShown(db.minimap and true or false)
+    local a = math.rad(db.minimapAngle)
+    local radius = Minimap:GetWidth() / 2 + 6
+    miniBtn:ClearAllPoints()
+    miniBtn:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * radius, math.sin(a) * radius)
+end
+
+InitMinimap = function()
+    miniBtn = CreateFrame("Button", "ImpactFramesMinimapButton", Minimap)
+    miniBtn:SetSize(31, 31)
+    miniBtn:SetFrameStrata("MEDIUM")
+    miniBtn:SetFrameLevel(8)
+    miniBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    miniBtn:RegisterForDrag("LeftButton")
+    local icon = miniBtn:CreateTexture(nil, "ARTWORK")
+    icon:SetAllPoints()
+    icon:SetTexture(ART .. "Icon")
+    local hl = miniBtn:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetAllPoints()
+    hl:SetTexture(ART .. "Icon")
+    hl:SetBlendMode("ADD")
+    hl:SetAlpha(0.4)
+
+    miniBtn:SetScript("OnClick", function(_, button)
+        if button == "RightButton" then Impact(true) else ToggleMenu() end
+    end)
+    miniBtn:SetScript("OnDragStart", function(self)
+        self:SetScript("OnUpdate", function()
+            local mx, my = Minimap:GetCenter()
+            local s = Minimap:GetEffectiveScale()
+            local cx, cy = GetCursorPosition()
+            ImpactFramesDB.minimapAngle = math.deg(math.atan2(cy / s - my, cx / s - mx))
+            PlaceMinimap()
+        end)
+    end)
+    miniBtn:SetScript("OnDragStop", function(self) self:SetScript("OnUpdate", nil) end)
+    miniBtn:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:AddLine("Impact Frames")
+        GameTooltip:AddLine("Left-click: options", 1, 1, 1)
+        GameTooltip:AddLine("Right-click: test", 1, 1, 1)
+        GameTooltip:AddLine("Drag: move", 1, 1, 1)
+        GameTooltip:Show()
+    end)
+    miniBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    PlaceMinimap()
+end
+
 -- Options menu (template-free so it survives UI template changes)
 local menu
 local ACCENT = { 1, 0.25, 0.25 }
@@ -267,7 +324,7 @@ local ACCENT = { 1, 0.25, 0.25 }
 local function BuildMenu()
     local db = ImpactFramesDB
     local m = CreateFrame("Frame", "ImpactFramesMenu", UIParent)
-    m:SetSize(320, 452)
+    m:SetSize(320, 478)
     m:SetPoint("CENTER")
     m:SetFrameStrata("DIALOG")
     m:SetMovable(true); m:EnableMouse(true); m:SetClampedToScreen(true)
@@ -288,13 +345,16 @@ local function BuildMenu()
 
     local controls, y = {}, -46
 
-    local function Check(label, key)
+    local function Check(label, key, after)
         local b = CreateFrame("Button", nil, m); b:SetSize(280, 22); b:SetPoint("TOPLEFT", 20, y)
         local box = b:CreateTexture(nil, "ARTWORK"); box:SetSize(16, 16); box:SetPoint("LEFT"); box:SetColorTexture(0.25, 0.25, 0.3, 1)
         local tick = b:CreateTexture(nil, "OVERLAY"); tick:SetSize(10, 10); tick:SetPoint("CENTER", box); tick:SetColorTexture(unpack(ACCENT))
         local fs = b:CreateFontString(nil, "OVERLAY", "GameFontHighlight"); fs:SetPoint("LEFT", box, "RIGHT", 8, 0); fs:SetText(label)
         b.refresh = function() tick:SetShown(db[key] and true or false) end
-        b:SetScript("OnClick", function() db[key] = not db[key]; b.refresh() end)
+        b:SetScript("OnClick", function()
+            db[key] = not db[key]; b.refresh()
+            if after then after() end
+        end)
         b.refresh(); controls[#controls + 1] = b
         y = y - 26
     end
@@ -335,6 +395,7 @@ local function BuildMenu()
     Check("Impact on kills", "kill")
     Check("Sound", "sound")
     Check("Debug messages in chat", "debug")
+    Check("Show minimap button", "minimap", PlaceMinimap)
     Slider("Intensity", "intensity", 0.2, 1, 0.05)
     Slider("Duration (x)", "duration", 0.5, 2, 0.05)
     Slider("Manga grain", "grain", 0, 1, 0.05)
@@ -356,13 +417,14 @@ local function BuildMenu()
     Button("Reset", 230, 70, function()
         for k, v in pairs(defaults) do db[k] = v end
         for _, c in ipairs(controls) do c.refresh() end
+        PlaceMinimap()
     end)
 
     m:Hide()
     return m
 end
 
-local function ToggleMenu()
+ToggleMenu = function()
     if not menu then menu = BuildMenu() end
     if menu:IsShown() then menu:Hide() else menu:Show() end
 end

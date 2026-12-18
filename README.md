@@ -8,7 +8,7 @@ Fires on your critical hits and killing blows.
 Copy the `ImpactFrames` folder to `World of Warcraft/_forever_/Interface/AddOns/`.
 
 ## Commands
-`/impact` opens the options menu. Also: `/impact test | on | off | mode flash/tunnel | crit | kill | sound | intensity <0.2-1> | grain <0-1> | duration <0.5-2> | cd <sec> | debug`
+`/impact` opens the options menu. Also: `/impact test | on | off | mode flash/tunnel | crit | kill | sound | intensity <0.2-1> | grain <0-1> | duration <0.5-2> | cd <sec> | debug | minimap`
 
 Flashes are fast. Lower `intensity` or `/impact off` if you are photosensitive.
 
