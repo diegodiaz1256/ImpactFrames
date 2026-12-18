@@ -515,7 +515,7 @@ local function BuildMenu()
     Slider("Intensity", "intensity", 0.2, 1, 0.05)
     Slider("Duration (x)", "duration", 0.5, 2, 0.05)
     Slider("Manga grain", "grain", 0, 1, 0.05)
-    Slider("Cooldown (s)", "cooldown", 0.1, 3, 0.1)
+    Slider("Cooldown (s)", "cooldown", 0, 30, 0.5)
 
     local modeBtn, sfxBtn
     local function modeText()
@@ -589,7 +589,7 @@ SlashCmdList.IMPACTFRAMES = function(msg)
         print("|cffff4040ImpactFrames|r intensity: " .. db.intensity)
     elseif cmd == "cd" then
         local n = tonumber(arg)
-        if n then db.cooldown = math.max(0.1, n) end
+        if n then db.cooldown = math.max(0, n) end
         print("|cffff4040ImpactFrames|r cooldown: " .. db.cooldown)
     end
 end
