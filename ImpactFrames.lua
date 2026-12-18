@@ -7,16 +7,25 @@ local defaults = {
     sound = false,
     intensity = 1.0, -- 0.2 .. 1.0, scales flash alpha
     cooldown = 0.6,  -- min seconds between impacts
+    mode = "invert", -- "invert" (silhouette negative) or "flash"
 }
 
 local LINES = 28
-local STEPS = {
+local STEPS_FLASH = {
     -- { duration, mode }
     { 0.045, "white" },
     { 0.060, "lines" },
     { 0.045, "white" },
     { 0.090, "fade" },
 }
+local STEPS_INVERT = {
+    { 0.040, "white" },
+    { 0.075, "invA" }, -- black bg, white silhouette
+    { 0.075, "invB" }, -- white bg, black silhouette
+    { 0.075, "invA" },
+    { 0.090, "fade" },
+}
+local STEPS = STEPS_FLASH
 
 local frame = CreateFrame("Frame", "ImpactFramesFrame", UIParent)
 frame:SetAllPoints(UIParent)
@@ -38,6 +47,34 @@ for i = 1, LINES do
     lines[i]:SetColorTexture(1, 1, 1, 1)
 end
 
+local model = CreateFrame("PlayerModel", nil, frame)
+model:SetFrameLevel(frame:GetFrameLevel() + 2)
+model:Hide()
+
+-- positional signature (classic) first, table signature (modern) as fallback
+local function Light(m, ambient)
+    local a = ambient and 1 or 0
+    local ok = pcall(m.SetLight, m, true, false, 0, 0, 0, a * 4, a, a, a, 0, a, a, a)
+    if not ok then
+        pcall(m.SetLight, m, true, {
+            omnidirectional = false, point = CreateVector3D and CreateVector3D(0, 0, 0) or { x = 0, y = 0, z = 0 },
+            ambientIntensity = a * 4, ambientColor = CreateColor and CreateColor(a, a, a) or { r = a, g = a, b = a },
+            diffuseIntensity = 0, diffuseColor = CreateColor and CreateColor(a, a, a) or { r = a, g = a, b = a },
+        })
+    end
+end
+
+local function SetupModel()
+    local unit = UnitExists("target") and "target" or "player"
+    local h = UIParent:GetHeight()
+    model:ClearAllPoints()
+    model:SetSize(h * 1.1, h * 1.1)
+    model:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+    model:SetUnit(unit)
+    pcall(model.SetPortraitZoom, model, 0)
+    pcall(model.SetRotation, model, 0.5)
+end
+
 local function LayoutLines()
     local w, h = UIParent:GetSize()
     local reach = math.sqrt(w * w + h * h) / 2
@@ -54,15 +91,31 @@ end
 
 local step, elapsed, power = 0, 0, 1
 
+local prevMode
 local function Apply(mode, progress)
     local p = power
+    local changed = mode ~= prevMode
+    prevMode = mode
     if mode == "white" then
         black:SetAlpha(1); white:SetAlpha(p)
         for _, t in ipairs(lines) do t:SetAlpha(0) end
     elseif mode == "lines" then
         black:SetAlpha(0.35 + 0.65 * p); white:SetAlpha(0)
         for _, t in ipairs(lines) do t:SetAlpha(p) end
+    elseif mode == "invA" or mode == "invB" then
+        local dark = (mode == "invA")
+        black:SetAlpha(dark and 1 or 0); white:SetAlpha(dark and 0 or 1)
+        if changed then
+            local c = dark and 1 or 0
+            for _, t in ipairs(lines) do t:SetColorTexture(c, c, c, 1); t:SetAlpha(p) end
+            Light(model, dark)
+            model:SetAlpha(1); model:Show()
+        end
     else -- fade
+        if changed then
+            model:Hide()
+            for _, t in ipairs(lines) do t:SetColorTexture(1, 1, 1, 1) end
+        end
         local k = 1 - progress
         black:SetAlpha(0); white:SetAlpha(0.5 * p * k)
         for _, t in ipairs(lines) do t:SetAlpha(0) end
@@ -76,7 +129,7 @@ frame:SetScript("OnUpdate", function(self, dt)
         elapsed = elapsed - s[1]
         step = step + 1
         s = STEPS[step]
-        if s and s[2] == "lines" then LayoutLines() end
+        if s and (s[2] == "lines" or s[2] == "invA") and not self.laid then LayoutLines(); self.laid = true end
     end
     if not s then self:Hide(); return end
     Apply(s[2], elapsed / s[1])
@@ -90,6 +143,10 @@ local function Impact(force)
     if not force and now - last < db.cooldown then return end
     last = now
     power = db.intensity
+    STEPS = (db.mode == "flash") and STEPS_FLASH or STEPS_INVERT
+    frame.laid = false
+    if STEPS == STEPS_INVERT then SetupModel() end
+    prevMode = nil
     step, elapsed = 1, 0
     Apply(STEPS[1][2], 0)
     frame:Show()
@@ -140,12 +197,15 @@ SlashCmdList.IMPACTFRAMES = function(msg)
     end
     if cmd == "test" or cmd == "" then
         Impact(true)
-        if cmd == "" then print("|cffff4040ImpactFrames|r /impact test|on|crit|kill|sound|intensity <0.2-1>|cd <sec>") end
+        if cmd == "" then print("|cffff4040ImpactFrames|r /impact test|on|mode|mode flash/invert|crit|kill|sound|intensity <0.2-1>|cd <sec>") end
     elseif cmd == "on" or cmd == "off" then
         db.enabled = (cmd == "on")
         print("|cffff4040ImpactFrames|r " .. (db.enabled and "ON" or "OFF"))
     elseif cmd == "crit" or cmd == "kill" or cmd == "sound" then
         flip(cmd)
+    elseif cmd == "mode" then
+        if arg == "flash" or arg == "invert" then db.mode = arg end
+        print("|cffff4040ImpactFrames|r mode: " .. db.mode .. " (flash|invert)")
     elseif cmd == "intensity" then
         local n = tonumber(arg)
         if n then db.intensity = math.max(0.2, math.min(1, n)) end
