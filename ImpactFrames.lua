@@ -17,8 +17,12 @@ local defaults = {
     minimapAngle = 215,
 }
 
-local STYLES = { "tunnel", "burst", "slash", "shockwave", "flash", "random" }
-local SFX = { "boom", "katana", "punch", "taiko", "thunder", "random" }
+local STYLES = { "tunnel", "burst", "slash", "shockwave", "flash", "meme", "random" }
+local SFX = { "boom", "katana", "punch", "taiko", "thunder", "onichan", "yamete", "nani", "baka", "senpai", "airhorn", "anime", "random" }
+-- what "random" picks from: the classic shapes / sounds only, memes and voices are opt-in
+local RANDOM_STYLES = { "tunnel", "burst", "slash", "shockwave" }
+local CLASSIC_SFX = { "boom", "katana", "punch", "taiko", "thunder" }
+local ANIME_SFX = { "onichan", "yamete", "nani", "baka", "senpai", "airhorn" } -- what "anime" picks from
 
 local function has(list, v)
     for _, x in ipairs(list) do if x == v then return true end end
@@ -51,6 +55,13 @@ local STEPS_TUNNEL = {
     { 0.040, "invB" },       -- same lines, negative
     { 0.040, "invA", true }, -- new lines
     { 0.070, "fade" },
+}
+local STEPS_MEME = {
+    { 0.030, "white" },
+    { 0.160, "memeA" },
+    { 0.160, "memeB" },
+    { 0.140, "memeC" },
+    { 0.130, "memeX" }, -- fade out
 }
 local STEPS = STEPS_FLASH
 
@@ -121,6 +132,69 @@ local burst = frame:CreateTexture(nil, "OVERLAY", nil, 0)
 burst:SetPoint("CENTER", originFrame, "CENTER")
 burst:Hide()
 local burstIdx
+
+-- meme style: a few deep-fried images pop up over the screen, shake, and fade. Everything is pooled,
+-- the per-frame work is only SetPoint/SetSize on at most MEME_SLOTS textures.
+local MEMES, MEME_SLOTS = 10, 5
+local memePath = {}
+for i = 1, MEMES do memePath[i] = ART .. "Meme" .. i end
+local memeOrder = {}
+for i = 1, MEMES do memeOrder[i] = i end
+local memeTex, slots = {}, {}
+for i = 1, MEME_SLOTS do
+    local t = frame:CreateTexture(nil, "OVERLAY", nil, 3)
+    t:Hide()
+    memeTex[i] = t
+    slots[i] = { x = 0, y = 0, size = 1 }
+end
+local memeCount = 0
+local tint = frame:CreateTexture(nil, "BACKGROUND", nil, 1) -- colour flash behind the images
+tint:SetAllPoints()
+tint:SetColorTexture(1, 0, 0, 1)
+tint:SetAlpha(0)
+local TINTS = { { 1, 0.1, 0.1 }, { 1, 0.9, 0.1 }, { 0.1, 1, 1 }, { 1, 0.1, 1 }, { 0.2, 1, 0.2 } }
+
+local function HideMemes()
+    for i = 1, MEME_SLOTS do memeTex[i]:Hide() end
+    tint:SetAlpha(0)
+end
+
+local function LayoutMemes()
+    local W, H = UIParent:GetSize()
+    memeCount = 3 + math.random(3) - 1 -- 3..5 images
+    for i = 1, memeCount do
+        local j = math.random(i, MEMES) -- distinct images: partial shuffle
+        memeOrder[i], memeOrder[j] = memeOrder[j], memeOrder[i]
+        local s, t = slots[i], memeTex[i]
+        if i == 1 then -- the big one stays near the middle
+            s.size = H * (0.4 + math.random() * 0.15)
+            s.x, s.y = W * (0.36 + math.random() * 0.28), H * (0.36 + math.random() * 0.28)
+        else
+            s.size = H * (0.2 + math.random() * 0.22)
+            s.x, s.y = W * (0.1 + math.random() * 0.8), H * (0.12 + math.random() * 0.76)
+        end
+        t:SetTexture(memePath[memeOrder[i]])
+        t:SetRotation(math.rad((math.random() - 0.5) * 50))
+        if math.random() < 0.3 then t:SetTexCoord(1, 0, 0, 1) else t:SetTexCoord(0, 1, 0, 1) end
+    end
+    for i = memeCount + 1, MEME_SLOTS do memeTex[i]:Hide() end
+end
+
+local function PlaceMemes(upTo, scale, shake, alpha)
+    for i = 1, memeCount do
+        local t, s = memeTex[i], slots[i]
+        if i <= upTo then
+            t:ClearAllPoints()
+            t:SetPoint("CENTER", frame, "BOTTOMLEFT",
+                s.x + (math.random() - 0.5) * shake, s.y + (math.random() - 0.5) * shake)
+            t:SetSize(s.size * scale, s.size * scale)
+            t:SetAlpha(alpha)
+            t:Show()
+        else
+            t:Hide()
+        end
+    end
+end
 
 local style = "tunnel" -- resolved per impact (random picks one)
 
@@ -295,6 +369,31 @@ local function Apply(mode, progress)
             for _, t in ipairs(lines) do t:SetAlpha(p) end
         end
         PlaceLines(zoom)
+    elseif mode == "memeA" or mode == "memeB" or mode == "memeC" or mode == "memeX" then
+        white:SetAlpha(0)
+        if changed then
+            ring:Hide(); burst:Hide()
+            for _, t in ipairs(lines) do t:SetAlpha(0) end
+            if mode == "memeA" then LayoutMemes() end
+            local c = TINTS[math.random(#TINTS)] -- new colour flash every step
+            tint:SetColorTexture(c[1], c[2], c[3], 1)
+        end
+        ShowGrain(1, g * 0.5)
+        local k = 1 - progress
+        if mode == "memeA" then -- pop in: starts oversized and settles, two images
+            black:SetAlpha(0.5 * p); tint:SetAlpha(0.35 * p)
+            PlaceMemes(2, (1.3 - 0.3 * math.min(1, progress * 3)) * (0.5 + 0.5 * p), 16, p)
+        elseif mode == "memeB" then -- everything at once, shaking hard
+            black:SetAlpha(0.4 * p); tint:SetAlpha(0.3 * p)
+            PlaceMemes(memeCount, 1, 26, p)
+        elseif mode == "memeC" then
+            black:SetAlpha(0.25 * p); tint:SetAlpha(0.15 * p)
+            PlaceMemes(memeCount, 1 + 0.06 * progress, 10, p)
+        else -- memeX: fade out
+            black:SetAlpha(0.2 * p * k); tint:SetAlpha(0.1 * p * k)
+            ShowGrain(1, g * 0.5 * k)
+            PlaceMemes(memeCount, 1 + 0.12 * progress, 5, p * k)
+        end
     else -- fade
         if changed then SetLineColor(1) end
         black:SetAlpha(0); white:SetAlpha(0)
@@ -316,13 +415,17 @@ frame:SetScript("OnUpdate", function(self, dt)
         s = STEPS[step]
         if s and s[3] then LayoutLines(); SetGrain(grainIdx == 1 and 2 or 1) end
     end
-    if not s then self:Hide(); ShowGrain(0, 0); ring:Hide(); burst:Hide(); return end
+    if not s then self:Hide(); ShowGrain(0, 0); ring:Hide(); burst:Hide(); HideMemes(); return end
     Apply(s[2], elapsed / (s[1] * dur))
 end)
 
 local function PlaySfx(kind)
     local name = ImpactFramesDB.sfxStyle
-    if name == "random" or not has(SFX, name) then name = SFX[math.random(#SFX - 1)] end
+    if name == "anime" then
+        name = ANIME_SFX[math.random(#ANIME_SFX)]
+    elseif name == "random" or not has(SFX, name) then
+        name = CLASSIC_SFX[math.random(#CLASSIC_SFX)]
+    end
     local file = ART .. name:gsub("^%l", string.upper) .. (kind == "kill" and "_Kill" or "_Hit") .. ".ogg"
     local ok, err = pcall(PlaySoundFile, file, "Master")
     if not ok then dbg("sound failed", tostring(err)) end
@@ -339,8 +442,9 @@ local function Impact(force, guid, kind)
     power = db.intensity
     dur = db.duration * (kind == "kill" and 1.3 or 1) -- kills linger a bit longer
     style = db.mode
-    if style == "random" or not has(STYLES, style) then style = STYLES[math.random(#STYLES - 2)] end
-    STEPS = (style == "flash") and STEPS_FLASH or STEPS_TUNNEL
+    if style == "random" or not has(STYLES, style) then style = RANDOM_STYLES[math.random(#RANDOM_STYLES)] end
+    STEPS = (style == "flash") and STEPS_FLASH or (style == "meme") and STEPS_MEME or STEPS_TUNNEL
+    HideMemes()
     ResolveOrigin(guid)
     prevMode = nil
     step, elapsed, total = 1, 0, 0
@@ -357,7 +461,8 @@ local function Preload()
     pf:SetSize(4, 4)
     pf:SetPoint("BOTTOMLEFT")
     pf:SetAlpha(0.01)
-    for _, f in ipairs({ "Streak", "Slice", "Ring", "Burst1", "Burst2", "Grain1", "Grain2", "Halftone", "Icon" }) do
+    for _, f in ipairs({ "Streak", "Slice", "Ring", "Burst1", "Burst2", "Grain1", "Grain2", "Halftone", "Icon",
+        "Meme1", "Meme2", "Meme3", "Meme4", "Meme5", "Meme6", "Meme7", "Meme8", "Meme9", "Meme10" }) do
         local t = pf:CreateTexture(nil, "ARTWORK")
         t:SetSize(4, 4)
         t:SetPoint("BOTTOMLEFT")
@@ -620,9 +725,16 @@ SlashCmdList.IMPACTFRAMES = function(msg)
     if cmd == "" or cmd == "menu" then
         ToggleMenu()
     elseif cmd == "test" then
-        Impact(true)
+        if arg ~= "" and has(STYLES, arg) then -- /impact test meme: try a shape without changing the setting
+            local keep = db.mode
+            db.mode = arg
+            Impact(true)
+            db.mode = keep
+        else
+            Impact(true)
+        end
     elseif cmd == "help" then
-        print("|cffff4040ImpactFrames|r /impact (menu)|test|on|off|mode flash/tunnel|debug|crit|kill|sound|intensity <0.2-1>|grain <0-1>|duration <0.5-2>|cd <sec>")
+        print("|cffff4040ImpactFrames|r /impact (menu)|test [shape]|on|off|mode <" .. table.concat(STYLES, "/") .. ">|sound <" .. table.concat(SFX, "/") .. ">|debug|crit|kill|pets|intensity <0.2-1>|grain <0-1>|duration <0.5-2>|cd <sec>")
     elseif cmd == "grain" or cmd == "duration" then
         local n = tonumber(arg)
         if n then db[cmd] = cmd == "grain" and math.max(0, math.min(1, n)) or math.max(0.5, math.min(2, n)) end

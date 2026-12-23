@@ -4,7 +4,7 @@
 ## Author: diegodiaz1256
 ## X-Website: https://github.com/diegodiaz1256/ImpactFrames
 ## X-Curse-Project-ID: 1885350
-## Version: 0.6.2
+## Version: 0.7.0
 ## IconTexture: Interface\AddOns\ImpactFrames\Icon
 ## SavedVariables: ImpactFramesDB
 
