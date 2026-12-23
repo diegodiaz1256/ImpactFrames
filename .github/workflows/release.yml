@@ -20,13 +20,17 @@ jobs:
           zip -d "ImpactFrames-${V}.zip" ImpactFrames/ImpactFrames.toc
           mkdir -p tmp/ImpactFrames && cp ImpactFrames.toc tmp/ImpactFrames/
           (cd tmp && zip -u "../ImpactFrames-${V}.zip" ImpactFrames/ImpactFrames.toc)
+          # release notes = the "## x.y.z" section of CHANGELOG.md (empty if there is none)
+          awk -v v="${V#v}" '/^## /{p=($2==v); next} p' CHANGELOG.md | sed '/./,$!d' > notes.md || true
           cat > release.json <<JSON
           {"releases":[{"name":"ImpactFrames","version":"${V}","filename":"ImpactFrames-${V}.zip","nolib":false,"metadata":[{"flavor":"classic","interface":16001}]}]}
           JSON
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "ImpactFrames-${GITHUB_REF_NAME}.zip" release.json --title "$GITHUB_REF_NAME" --generate-notes
+        run: |
+          if [ -s notes.md ]; then NOTES=(--notes-file notes.md); else NOTES=(--generate-notes); fi
+          gh release create "$GITHUB_REF_NAME" "ImpactFrames-${GITHUB_REF_NAME}.zip" release.json --title "$GITHUB_REF_NAME" "${NOTES[@]}"
       # Optional: only runs once the CF_API_KEY secret and CF_PROJECT_ID variable exist (see CURSEFORGE.md).
       # A failure here never affects the GitHub release above.
       - name: Upload to CurseForge
@@ -43,8 +47,9 @@ jobs:
             echo "Run the 'CurseForge versions' workflow to list them."
             exit 1
           fi
-          META=$(jq -nc --arg v "$V" --arg ids "$CF_GAME_VERSION_IDS" --arg url "https://github.com/${{ github.repository }}/releases/tag/$V" \
-            '{displayName:$v, releaseType:"release", changelogType:"markdown", changelog:("Release notes: "+$url), gameVersions:($ids|split(",")|map(tonumber))}')
+          [ -s notes.md ] || echo "Release notes: https://github.com/${{ github.repository }}/releases/tag/$V" > notes.md
+          META=$(jq -nc --arg v "$V" --arg ids "$CF_GAME_VERSION_IDS" --rawfile notes notes.md \
+            '{displayName:$v, releaseType:"release", changelogType:"markdown", changelog:$notes, gameVersions:($ids|split(",")|map(tonumber))}')
           curl --fail-with-body -sS -H "X-Api-Token: $CF_API_KEY" \
             -F "metadata=$META" -F "file=@ImpactFrames-${V}.zip" \
             "https://wow.curseforge.com/api/projects/${CF_PROJECT_ID}/upload-file"
