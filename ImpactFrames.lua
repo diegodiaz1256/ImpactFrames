@@ -15,14 +15,41 @@ local defaults = {
     nameplates = true, -- turn on enemy nameplates (the only way to know where the mob is on screen)
     minimap = true,  -- show the minimap button
     minimapAngle = 215,
+    -- what "random" rotates through, chosen in the menu (Choose rotation)
+    shapePool = { tunnel = true, burst = true, slash = true, shockwave = true },
+    sfxPool = { boom = true, katana = true, punch = true, taiko = true, thunder = true },
 }
 
-local STYLES = { "tunnel", "burst", "slash", "shockwave", "flash", "meme", "random" }
-local SFX = { "boom", "katana", "punch", "taiko", "thunder", "onichan", "yamete", "nani", "baka", "senpai", "airhorn", "anime", "random" }
--- what "random" picks from: the classic shapes / sounds only, memes and voices are opt-in
-local RANDOM_STYLES = { "tunnel", "burst", "slash", "shockwave" }
-local CLASSIC_SFX = { "boom", "katana", "punch", "taiko", "thunder" }
-local ANIME_SFX = { "onichan", "yamete", "nani", "baka", "senpai", "airhorn" } -- what "anime" picks from
+local SHAPES = { "tunnel", "burst", "slash", "shockwave", "flash", "meme" }
+local SOUNDS = { "boom", "katana", "punch", "taiko", "thunder", "onichan", "yamete", "nani", "baka", "senpai", "airhorn" }
+local STYLES, SFX = {}, {} -- what the menu cycles through: every entry plus the pick-one-for-me options
+for _, v in ipairs(SHAPES) do STYLES[#STYLES + 1] = v end
+for _, v in ipairs(SOUNDS) do SFX[#SFX + 1] = v end
+STYLES[#STYLES + 1] = "random" -- picks from the rotation (db.shapePool)
+SFX[#SFX + 1] = "anime"        -- a random voice line or the airhorn
+SFX[#SFX + 1] = "random"       -- picks from the rotation (db.sfxPool)
+local ANIME_SFX = { "onichan", "yamete", "nani", "baka", "senpai", "airhorn" }
+
+-- random pick among the entries of `list` that are switched on in `pool`; nil if none is
+local function pick(list, pool)
+    local n = 0
+    for _, v in ipairs(list) do if pool[v] then n = n + 1 end end
+    if n == 0 then return nil end
+    local k = math.random(n)
+    for _, v in ipairs(list) do
+        if pool[v] then
+            k = k - 1
+            if k == 0 then return v end
+        end
+    end
+end
+
+local function copyVal(v) -- pools are flat tables, and defaults must never be shared with the saved settings
+    if type(v) ~= "table" then return v end
+    local c = {}
+    for k, x in pairs(v) do c[k] = x end
+    return c
+end
 
 local function has(list, v)
     for _, x in ipairs(list) do if x == v then return true end end
@@ -419,12 +446,12 @@ frame:SetScript("OnUpdate", function(self, dt)
     Apply(s[2], elapsed / (s[1] * dur))
 end)
 
-local function PlaySfx(kind)
-    local name = ImpactFramesDB.sfxStyle
+local function PlaySfx(kind, only) -- `only` previews one specific sound (rotation menu)
+    local name = only or ImpactFramesDB.sfxStyle
     if name == "anime" then
         name = ANIME_SFX[math.random(#ANIME_SFX)]
     elseif name == "random" or not has(SFX, name) then
-        name = CLASSIC_SFX[math.random(#CLASSIC_SFX)]
+        name = pick(SOUNDS, ImpactFramesDB.sfxPool) or "boom"
     end
     local file = ART .. name:gsub("^%l", string.upper) .. (kind == "kill" and "_Kill" or "_Hit") .. ".ogg"
     local ok, err = pcall(PlaySoundFile, file, "Master")
@@ -442,7 +469,7 @@ local function Impact(force, guid, kind)
     power = db.intensity
     dur = db.duration * (kind == "kill" and 1.3 or 1) -- kills linger a bit longer
     style = db.mode
-    if style == "random" or not has(STYLES, style) then style = RANDOM_STYLES[math.random(#RANDOM_STYLES)] end
+    if style == "random" or not has(STYLES, style) then style = pick(SHAPES, db.shapePool) or "tunnel" end
     STEPS = (style == "flash") and STEPS_FLASH or (style == "meme") and STEPS_MEME or STEPS_TUNNEL
     HideMemes()
     ResolveOrigin(guid)
@@ -498,7 +525,7 @@ ev:SetScript("OnEvent", function(self, event, unit, action, flag)
         if unit ~= ADDON then return end
         ImpactFramesDB = ImpactFramesDB or {}
         for k, v in pairs(defaults) do
-            if ImpactFramesDB[k] == nil then ImpactFramesDB[k] = v end
+            if ImpactFramesDB[k] == nil then ImpactFramesDB[k] = copyVal(v) end
         end
         if ImpactFramesDB.mode == "invert" then ImpactFramesDB.mode = "tunnel" end
         self:UnregisterEvent("ADDON_LOADED")
@@ -699,10 +726,61 @@ local function BuildMenu()
         C_Timer.After(1.0, function() m:Show() end)
     end)
     Button("Reset", 168, 132, function()
-        for k, v in pairs(defaults) do db[k] = v end
+        for k, v in pairs(defaults) do db[k] = copyVal(v) end
         for _, c in ipairs(controls) do c.refresh() end
         PlaceMinimap()
     end)
+    y = y - 34
+
+    -- Rotation window: which shapes / sounds "random" may pick. Opens to the right of this menu.
+    local rot
+    local function BuildRotation()
+        local r = CreateFrame("Frame", "ImpactFramesRotation", UIParent)
+        local rows = math.max(#SHAPES, #SOUNDS)
+        r:SetSize(340, 96 + rows * 24)
+        r:SetPoint("TOPLEFT", m, "TOPRIGHT", 8, 0)
+        r:SetFrameStrata("DIALOG"); r:EnableMouse(true)
+        local rbg = r:CreateTexture(nil, "BACKGROUND"); rbg:SetAllPoints(); rbg:SetColorTexture(0.06, 0.06, 0.08, 0.95)
+        local rbar = r:CreateTexture(nil, "BORDER"); rbar:SetPoint("TOPLEFT"); rbar:SetPoint("TOPRIGHT"); rbar:SetHeight(3)
+        rbar:SetColorTexture(unpack(ACCENT))
+        local rt = r:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge"); rt:SetPoint("TOPLEFT", 20, -14)
+        rt:SetText("Random rotation")
+        local hint = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); hint:SetPoint("TOPLEFT", 20, -40)
+        hint:SetWidth(300); hint:SetJustifyH("LEFT")
+        hint:SetText("Tick what \"random\" may pick (Shape / Sound set to random). Ticking a sound plays it.")
+        local refreshers = {}
+        local function Column(list, poolKey, x0, header, onTick)
+            local h = r:CreateFontString(nil, "OVERLAY", "GameFontNormal"); h:SetPoint("TOPLEFT", x0, -72); h:SetText(header)
+            for i, name in ipairs(list) do
+                local b = CreateFrame("Button", nil, r); b:SetSize(150, 22); b:SetPoint("TOPLEFT", x0, -72 - i * 24)
+                local box = b:CreateTexture(nil, "ARTWORK"); box:SetSize(16, 16); box:SetPoint("LEFT"); box:SetColorTexture(0.25, 0.25, 0.3, 1)
+                local tick = b:CreateTexture(nil, "OVERLAY"); tick:SetSize(10, 10); tick:SetPoint("CENTER", box); tick:SetColorTexture(unpack(ACCENT))
+                local fs = b:CreateFontString(nil, "OVERLAY", "GameFontHighlight"); fs:SetPoint("LEFT", box, "RIGHT", 8, 0)
+                fs:SetText(name)
+                local function refresh() tick:SetShown(db[poolKey][name] and true or false) end
+                b:SetScript("OnClick", function()
+                    db[poolKey][name] = not db[poolKey][name] or nil
+                    refresh()
+                    if db[poolKey][name] and onTick then onTick(name) end
+                end)
+                refresh(); refreshers[#refreshers + 1] = refresh
+            end
+        end
+        Column(SHAPES, "shapePool", 20, "Shapes", nil)
+        Column(SOUNDS, "sfxPool", 180, "Sounds", function(name) PlaySfx("hit", name) end)
+        local rx = CreateFrame("Button", nil, r); rx:SetSize(24, 24); rx:SetPoint("TOPRIGHT", -6, -8)
+        local rxt = rx:CreateFontString(nil, "OVERLAY", "GameFontNormal"); rxt:SetPoint("CENTER"); rxt:SetText("X")
+        rx:SetScript("OnClick", function() r:Hide() end)
+        r.refresh = function() for _, f in ipairs(refreshers) do f() end end
+        controls[#controls + 1] = { refresh = r.refresh }
+        r:Hide()
+        return r
+    end
+    Button("Choose rotation...", 20, 280, function()
+        if not rot then rot = BuildRotation() end
+        rot:SetShown(not rot:IsShown())
+    end)
+    m:SetScript("OnHide", function() if rot then rot:Hide() end end)
 
     m:Hide()
     return m
@@ -733,8 +811,28 @@ SlashCmdList.IMPACTFRAMES = function(msg)
         else
             Impact(true)
         end
+    elseif cmd == "pool" then
+        -- /impact pool shapes tunnel,meme   /impact pool sounds onichan,yamete   (no list = show it)
+        local which, list = msg:match("^%S+%s+(%S+)%s*(%S*)")
+        local spec = ({ shapes = { "shapePool", SHAPES }, sounds = { "sfxPool", SOUNDS } })[which or ""]
+        if not spec then
+            print("|cffff4040ImpactFrames|r /impact pool shapes|sounds a,b,c  (the entries \"random\" may pick)")
+        else
+            if list ~= "" then
+                local pool = {}
+                for name in list:gmatch("[^,]+") do
+                    if has(spec[2], name) then pool[name] = true end
+                end
+                db[spec[1]] = pool
+            end
+            local on = {}
+            for _, v in ipairs(spec[2]) do if db[spec[1]][v] then on[#on + 1] = v end end
+            print("|cffff4040ImpactFrames|r " .. which .. " rotation: " .. (#on > 0 and table.concat(on, ", ") or "(none, falls back to default)")
+                .. "  | available: " .. table.concat(spec[2], ", "))
+            if ImpactFramesRotation and ImpactFramesRotation.refresh then ImpactFramesRotation.refresh() end
+        end
     elseif cmd == "help" then
-        print("|cffff4040ImpactFrames|r /impact (menu)|test [shape]|on|off|mode <" .. table.concat(STYLES, "/") .. ">|sound <" .. table.concat(SFX, "/") .. ">|debug|crit|kill|pets|intensity <0.2-1>|grain <0-1>|duration <0.5-2>|cd <sec>")
+        print("|cffff4040ImpactFrames|r /impact (menu)|test [shape]|on|off|mode <" .. table.concat(STYLES, "/") .. ">|sound <" .. table.concat(SFX, "/") .. ">|pool shapes/sounds a,b,c|debug|crit|kill|pets|intensity <0.2-1>|grain <0-1>|duration <0.5-2>|cd <sec>")
     elseif cmd == "grain" or cmd == "duration" then
         local n = tonumber(arg)
         if n then db[cmd] = cmd == "grain" and math.max(0, math.min(1, n)) or math.max(0.5, math.min(2, n)) end
